@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+# shellcheck source=config/cef.env
+source config/cef.env
+cache=${CEF_CACHE:-"$HOME/Library/Caches/ff-display-cef"}
+mkdir -p "$cache"
+cache=$(cd "$cache" && pwd -P)
+recipe=$(shasum -a 256 config/cef.env scripts/build scripts/build-linux | shasum -a 256 | cut -d' ' -f1)
+key="$CEF_COMMIT-$recipe"
+if [[ -d "$cache/$key" ]]; then
+  (cd "$cache/$key" && shasum -a 256 -c SHA256SUMS)
+  echo "$cache/$key"
+  exit 0
+fi
+
+# The fixed name prevents concurrent writers to the persistent source volume.
+exec caffeinate -is docker --context "${CEF_DOCKER_CONTEXT:-colima-cef}" run \
+  --rm --pull=always --name ff-display-cef-build --platform linux/amd64 \
+  --cpus=4 --memory=12g --memory-swap=20g \
+  -v ff-display-cef-work:/work -v "$cache:/cache" -v "$PWD:/recipe:ro" \
+  -e "CACHE_KEY=$key" ubuntu:24.04 bash /recipe/scripts/build-linux

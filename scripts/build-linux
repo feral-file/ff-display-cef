@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=config/cef.env
+source /recipe/config/cef.env
+[[ $(uname -m) == x86_64 ]]
+work="/work/$CEF_COMMIT"
+mkdir -p "$work"
+cd "$work"
+if [[ ! -d chromium/src && $(df -Pk . | awk 'END {print $4}') -lt 230686720 ]]; then
+  echo 'Allocate at least 220 GiB free on /work for a fresh checkout and build.' >&2
+  exit 1
+fi
+export DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 GN_DEFINES
+apt-get -o Acquire::Retries=3 update
+apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+  ca-certificates curl file git lsb-release procps python3 sudo xz-utils
+curl -fsSL --retry 4 "https://raw.githubusercontent.com/chromium/chromium/$CHROMIUM_VERSION/build/install-build-deps.py" -o install-build-deps.py
+python3 install-build-deps.py --no-prompt --no-chromeos-fonts
+curl -fsSL --retry 4 "https://raw.githubusercontent.com/chromiumembedded/cef/$CEF_COMMIT/tools/automate/automate-git.py" -o automate-git.py
+python3 automate-git.py --download-dir="$work" --branch="$CEF_BRANCH" --checkout="$CEF_COMMIT" \
+  --x64-build --no-debug-build --no-chromium-history --build-target='cefsimple -j2' \
+  --minimal-distrib-only --no-distrib-archive --force-build --force-distrib
+
+args="$work/chromium/src/out/Release_GN_x64/args.gn"
+sdk=(chromium/src/cef/binary_distrib/cef_binary_*"+chromium-${CHROMIUM_VERSION}_linux64_minimal")
+[[ ${#sdk[@]} == 1 && -d ${sdk[0]} ]]
+file "${sdk[0]}/Release/libcef.so" | grep 'x86-64'
+grep -Eq '^proprietary_codecs *= *true' "$args"
+grep -Eq '^ffmpeg_branding *= *"Chrome"' "$args"
+grep -Eq '^use_vaapi *= *true' "$args"
+
+stage=$(mktemp -d /cache/.building.XXXXXXXX)
+trap 'rm -r -- "$stage"' EXIT
+archive="$(basename "${sdk[0]}").tar.xz"
+XZ_OPT='-T1 -3' tar -C "$(dirname "${sdk[0]}")" -cJf "$stage/$archive" "$(basename "${sdk[0]}")"
+cp "$args" "$stage/args.gn"
+(cd "$stage" && sha256sum "$archive" args.gn > SHA256SUMS)
+chmod 755 "$stage"
+mv -T "$stage" "/cache/$CACHE_KEY"
+trap - EXIT
+echo "Cached $archive under $CACHE_KEY"
