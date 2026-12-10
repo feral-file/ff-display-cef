@@ -44,4 +44,6 @@ For a local OS build, verify the entry with `shasum -a 256 -c SHA256SUMS` from i
 
 Feral File licenses its build scripts and configuration under the [Mozilla Public License 2.0](LICENSE). CEF, Chromium and their dependencies retain their upstream licenses. Keep the SDK’s `LICENSE.txt` and `CREDITS.html` with the distribution.
 
-The FF1 configuration enables H.264 and AAC through `proprietary_codecs=true` and `ffmpeg_branding=Chrome`. Public distribution of a codec-enabled SDK may require separate patent licenses. See [Google’s CEF build guidance](https://support.google.com/webdesigner/answer/10043691?hl=en).
+### Codec patent notice
+
+This SDK enables H.264 and AAC and supports HEVC playback on compatible hardware. Feral File grants no codec patent license with this download. Depending on where and how you use or distribute the SDK, you may need separate licenses from the relevant patent holders. See [Google’s CEF build guidance](https://support.google.com/webdesigner/answer/10043691?hl=en).
