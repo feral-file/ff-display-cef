@@ -38,7 +38,7 @@ The default binary cache is `~/Library/Caches/ff-display-cef` on the Mac. Set `C
 - `args.gn` records the effective compiler settings.
 - `SHA256SUMS` covers both files.
 
-For a local OS build, verify the entry with `shasum -a 256 -c SHA256SUMS` from its directory and consume the archive by its recorded digest. For shared OS builds, validate the SDK with feral-display and the FF1 playback fixtures, confirm codec redistribution coverage and notices, then attach the archive, args and checksums to a versioned GitHub Release. Pin the exact asset URL and SHA-256 in [ffos-user’s FF1 manifest](https://github.com/feral-file/ffos-user/blob/develop/components/feral-display/maintenance/cef-ff1.json). That build fetches the SDK, verifies the digest and compiles the player against it. Publication and OS adoption are separate from running the overnight job.
+For a local OS build, verify the entry with `shasum -a 256 -c SHA256SUMS` from its directory and consume the archive by its recorded digest. For shared OS builds, validate the SDK with feral-display and the FF1 playback fixtures, confirm codec redistribution coverage and notices, then attach the archive, args and checksums to a versioned GitHub Release. Pin the exact asset URL and SHA-256 in [ffos’s FF1 manifest](https://github.com/feral-file/ffos/blob/develop/components/feral-display/maintenance/cef-ff1.json). That build fetches the SDK, verifies the digest and compiles the player against it. Publication and OS adoption are separate from running the overnight job.
 
 ## Licensing
 
