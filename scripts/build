@@ -6,7 +6,10 @@ source config/cef.env
 cache=${CEF_CACHE:-"$HOME/Library/Caches/ff-display-cef"}
 mkdir -p "$cache"
 cache=$(cd "$cache" && pwd -P)
-recipe=$(shasum -a 256 config/cef.env scripts/build scripts/build-linux | shasum -a 256 | cut -d' ' -f1)
+# Chromium backports change the SDK bytes, so they are part of the cache key.
+shopt -s nullglob
+recipe_files=(config/cef.env scripts/build scripts/build-linux patches/chromium/*.patch)
+recipe=$(shasum -a 256 "${recipe_files[@]}" | shasum -a 256 | cut -d' ' -f1)
 key="$CEF_COMMIT-$recipe"
 if [[ -d "$cache/$key" ]]; then
   (cd "$cache/$key" && shasum -a 256 -c SHA256SUMS)
