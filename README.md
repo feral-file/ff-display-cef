@@ -14,6 +14,12 @@ Build the Chromium Embedded Framework (CEF) SDK used by **feral-display on FF1, 
 | `symbol_level=0 chrome_pgo_phase=0` | Reduces debug data and skips profile-guided optimization. |
 | `use_thin_lto=false is_cfi=false` | Reduces link-time memory demand. This trades away cross-module optimization and control-flow integrity hardening for the experiment. |
 
+### Chromium backports
+
+Each `patches/chromium/*.patch` is a Chromium fix that the pinned `CHROMIUM_VERSION` lacks, applied in name order to `chromium/src` after checkout and before the build (`git apply`; a patch that is already applied is skipped). The patches are part of the cache key, and every SDK lists the ones it contains, with digests, in `chromium-patches.txt`, both inside the archive and next to it. Use a backport only when CEF has not released a branch update that contains the fix. Take the upstream commit as Chromium merged it to the same milestone branch, and confirm that no CEF patch touches its files. Delete the patch once `CHROMIUM_VERSION` contains the fix. Patches are never un-applied from the source volume, so removing or editing one without changing `CEF_COMMIT` needs a fresh `ff-display-cef-work` volume.
+
+A patched SDK keeps the upstream archive name, which still says `+chromium-<version>`. Publish it under a new release tag (for example `cef-158.0.7-p1`) so that the ffos pin's URL and SHA-256 tell it apart from the unpatched build.
+
 ## Start an overnight build on demand
 
 Use a Mac on AC power with Docker CLI, Colima and Rosetta available. Budget four virtual CPUs, 12 GiB RAM and a 320 GiB Linux data disk. The recipe checks for 220 GiB free on a fresh source volume. Also check the Mac has room for the sparse VM disk to grow and for the final archive. An 8 GiB guest swap area provides headroom during linking. The Docker swap limit only permits using existing guest swap.
@@ -32,13 +38,14 @@ Set `CEF_DOCKER_CONTEXT` to use an existing suitably sized Colima context. Its D
 
 ## Reuse the binary in an OS build
 
-The default binary cache is `~/Library/Caches/ff-display-cef` on the Mac. Set `CEF_CACHE` to a persistent, Colima-writable directory to retain SDKs across macOS cache cleanup. Each entry is keyed by the CEF commit and a digest of the configuration and build scripts. A cache hit verifies SHA-256 and skips compilation. Successful builds place these files together:
+The default binary cache is `~/Library/Caches/ff-display-cef` on the Mac. Set `CEF_CACHE` to a persistent, Colima-writable directory to retain SDKs across macOS cache cleanup. Each entry is keyed by the CEF commit and a digest of the configuration, build scripts and Chromium backports. A cache hit verifies SHA-256 and skips compilation. Successful builds place these files together:
 
 - `cef_binary_*_linux64_minimal.tar.xz` contains the SDK.
 - `args.gn` records the effective compiler settings.
-- `SHA256SUMS` covers both files.
+- `chromium-patches.txt` lists the Chromium backports applied, with their SHA-256.
+- `SHA256SUMS` covers the other three files.
 
-For a local OS build, verify the entry with `shasum -a 256 -c SHA256SUMS` from its directory and consume the archive by its recorded digest. For shared OS builds, validate the SDK with feral-display and the FF1 playback fixtures, confirm codec redistribution coverage and notices, then attach the archive, args and checksums to a versioned GitHub Release. Pin the exact asset URL and SHA-256 in [ffos’s FF1 manifest](https://github.com/feral-file/ffos/blob/develop/components/feral-display/maintenance/cef-ff1.json). That build fetches the SDK, verifies the digest and compiles the player against it. Publication and OS adoption are separate from running the overnight job.
+For a local OS build, verify the entry with `shasum -a 256 -c SHA256SUMS` from its directory and consume the archive by its recorded digest. For shared OS builds, validate the SDK with feral-display and the FF1 playback fixtures, confirm codec redistribution coverage and notices, then attach the archive, `args.gn`, `chromium-patches.txt` and `SHA256SUMS` to a versioned GitHub Release. Pin the exact asset URL and SHA-256 in [ffos’s FF1 manifest](https://github.com/feral-file/ffos/blob/develop/components/feral-display/maintenance/cef-ff1.json). That build fetches the SDK, verifies the digest and compiles the player against it. Publication and OS adoption are separate from running the overnight job.
 
 ## Licensing
 

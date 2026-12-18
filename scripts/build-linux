@@ -17,9 +17,25 @@ apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
 curl -fsSL --retry 4 "https://raw.githubusercontent.com/chromium/chromium/$CHROMIUM_VERSION/build/install-build-deps.py" -o install-build-deps.py
 python3 install-build-deps.py --no-prompt --no-chromeos-fonts
 curl -fsSL --retry 4 "https://raw.githubusercontent.com/chromiumembedded/cef/$CEF_COMMIT/tools/automate/automate-git.py" -o automate-git.py
-python3 automate-git.py --download-dir="$work" --branch="$CEF_BRANCH" --checkout="$CEF_COMMIT" \
-  --x64-build --no-debug-build --no-chromium-history --build-target='cefsimple -j2' \
-  --minimal-distrib-only --no-distrib-archive --force-build --force-distrib
+automate=(python3 automate-git.py --download-dir="$work" --branch="$CEF_BRANCH" --checkout="$CEF_COMMIT"
+  --x64-build --no-debug-build --no-chromium-history --build-target='cefsimple -j2'
+  --minimal-distrib-only --no-distrib-archive)
+# Check out first, apply the Chromium backports, then build. With
+# --no-chromium-history, automate-git only checks Chromium out when the tree
+# is new, so a rerun keeps an already patched tree; --no-update keeps it too.
+shopt -s nullglob
+patches=(/recipe/patches/chromium/*.patch)
+shopt -u nullglob
+"${automate[@]}" --no-build --no-distrib
+for patch in "${patches[@]}"; do
+  if git -C chromium/src apply --reverse --check "$patch" 2>/dev/null; then
+    echo "Already applied: $(basename "$patch")"
+  else
+    git -C chromium/src apply "$patch"
+    echo "Applied: $(basename "$patch")"
+  fi
+done
+"${automate[@]}" --no-update --force-build --force-distrib
 
 args="$work/chromium/src/out/Release_GN_x64/args.gn"
 sdk=(chromium/src/cef/binary_distrib/cef_binary_*"+chromium-${CHROMIUM_VERSION}_linux64_minimal")
@@ -29,12 +45,20 @@ grep -Eq '^proprietary_codecs *= *true' "$args"
 grep -Eq '^ffmpeg_branding *= *"Chrome"' "$args"
 grep -Eq '^use_vaapi *= *true' "$args"
 
+# Record the backports inside the SDK: its name and version still say
+# +chromium-$CHROMIUM_VERSION, the same as an unpatched build.
+: > "${sdk[0]}/chromium-patches.txt"
+for patch in "${patches[@]}"; do
+  (cd /recipe && sha256sum "${patch#/recipe/}") >> "${sdk[0]}/chromium-patches.txt"
+done
+
 stage=$(mktemp -d /cache/.building.XXXXXXXX)
 trap 'rm -r -- "$stage"' EXIT
 archive="$(basename "${sdk[0]}").tar.xz"
 XZ_OPT='-T1 -3' tar -C "$(dirname "${sdk[0]}")" -cJf "$stage/$archive" "$(basename "${sdk[0]}")"
 cp "$args" "$stage/args.gn"
-(cd "$stage" && sha256sum "$archive" args.gn > SHA256SUMS)
+cp "${sdk[0]}/chromium-patches.txt" "$stage/"
+(cd "$stage" && sha256sum "$archive" args.gn chromium-patches.txt > SHA256SUMS)
 chmod 755 "$stage"
 mv -T "$stage" "/cache/$CACHE_KEY"
 trap - EXIT
