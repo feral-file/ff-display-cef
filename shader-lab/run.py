@@ -1,0 +1,121 @@
+"""Run an isolated, transient CEF window on a lab FF1. Input HTML on stdin."""
+
+import http.server, sys, os, subprocess as sp, tempfile, time, json, secrets, threading, random
+from pathlib import Path
+
+import argparse
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument(
+    "seconds", type=int, help="Seconds per arm, 0 for pixel checks only"
+)
+parser.add_argument("--matched", action="store_true", help="Use paired 10 fps arms")
+args = parser.parse_args()
+if args.seconds < 0:
+    parser.error("Provide a nonnegative duration")
+seconds = -args.seconds if args.matched else args.seconds
+if not (Path(os.environ["LAB_DIR"]) / "libcef.so").is_file():
+    parser.error("LAB_DIR must contain the lab DSO")
+for path, expected in [
+    ("hwmon/hwmon4/name", "amdgpu"),
+    ("hwmon/hwmon4/power1_label", "PPT"),
+    ("hwmon/hwmon2/temp1_label", "Tctl"),
+]:
+    if (Path("/sys/class") / path).read_text().strip() != expected:
+        parser.error("Check sensor mapping on this device")
+
+page = sys.stdin.buffer.read()
+route = "/" + secrets.token_hex(16) + "?" + str(seconds)
+lock = threading.Lock()
+done = threading.Event()
+
+
+def emit(data):
+    with lock:
+        print(json.dumps(dict(time=time.monotonic(), **data)), flush=True)
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if self.path != route:
+            return self.send_error(404)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(page)))
+        self.end_headers()
+        self.wfile.write(page)
+
+    def do_POST(self):
+        if self.path != route:
+            return self.send_error(404)
+        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        emit(data)
+        self.send_response(204)
+        self.end_headers()
+        if data.get("done") or data.get("error"):
+            done.set()
+
+
+with tempfile.TemporaryDirectory() as profile, http.server.HTTPServer(
+    ("127.0.0.1", 0), Handler
+) as server:
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = "http://127.0.0.1:" + str(server.server_port) + route
+
+    def feedback(proc):
+        for line in proc.stderr:
+            if "wp_presentation_feedback" in line and ".presented(" in line:
+                emit({"present": line.strip()})
+            elif "FF_CEF_BOUNDED_ALPHA:" in line:
+                emit({"native": True})
+            elif "ERROR:" in line and not done.is_set():
+                print(line[:240], file=sys.stderr)
+
+    env = dict(
+        os.environ,
+        LD_LIBRARY_PATH=os.environ["LAB_DIR"],
+        WAYLAND_DISPLAY="wayland-0",
+        AMD_DEBUG="nodcc",
+        WAYLAND_DEBUG="client",
+    )
+    proc = sp.Popen(
+        "/usr/lib/feral-display/feral-display --cef --ozone-platform=wayland --kiosk --no-first-run --disable-background-networking --use-angle=vulkan --disable-vulkan-surface --enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan".split()
+        + ["--user-data-dir=" + profile, "--ffos-start-url=" + url],
+        env=env,
+        stderr=sp.PIPE,
+        text=True,
+        errors="replace",
+        stdin=sp.DEVNULL,
+    )
+    threading.Thread(target=feedback, args=(proc,), daemon=True).start()
+    try:
+        deadline = time.monotonic() + 80 + abs(seconds) * 8
+        while (
+            not done.wait(random.uniform(0.045, 0.085))
+            and time.monotonic() < deadline
+            and proc.poll() is None
+        ):
+            emit(
+                {
+                    "mhz": int(Path("/sys/class/hwmon/hwmon4/freq1_input").read_text())
+                    / 1e6,
+                    "ppt": int(Path("/sys/class/hwmon/hwmon4/power1_input").read_text())
+                    / 1e6,
+                    "temp": int(Path("/sys/class/hwmon/hwmon2/temp1_input").read_text())
+                    / 1000,
+                    "busy": int(
+                        Path("/sys/class/drm/card1/device/gpu_busy_percent").read_text()
+                    ),
+                }
+            )
+    finally:
+        done.set()
+        proc.terminate()
+        try:
+            proc.wait(3)
+        except sp.TimeoutExpired:
+            proc.kill()
+            proc.wait()

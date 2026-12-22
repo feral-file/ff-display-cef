@@ -47,3 +47,7 @@ Feral File licenses its build scripts and configuration under the [Mozilla Publi
 ### Codec patent notice
 
 This SDK enables H.264 and AAC and supports HEVC playback on compatible hardware. Feral File grants no codec patent license with this download. Depending on where and how you use or distribute the SDK, you may need separate licenses from the relevant patent holders. See [Google’s CEF build guidance](https://support.google.com/webdesigner/answer/10043691?hl=en).
+
+## Experimental fragment shader build
+
+[The bounded alpha lab](shader-lab/README.md) tests a generic, opt-in ANGLE specialization using an existing, fully built Chromium tree. It produces an isolated Linux shared library. The normal SDK recipe and package cache entries remain unchanged.

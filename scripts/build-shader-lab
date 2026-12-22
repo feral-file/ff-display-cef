@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Relink an opt-in experimental DSO from an already built Chromium checkout.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source config/cef.env
+: "${CEF_LAB_IMAGE:?Set CEF_LAB_IMAGE to the amd64 image containing Python 3 for this checkout}"
+context=${CEF_DOCKER_CONTEXT:-colima-cef}
+volume=${CEF_LAB_VOLUME:-ff-display-cef-work}
+work=${CEF_LAB_WORK:-/work/$CEF_COMMIT/chromium/src/out/Release_GN_x64}
+output=${CEF_LAB_OUTPUT:-"$HOME/Library/Caches/ff-display-cef/lab"}
+mkdir -p "$output"
+stage=$(mktemp -d "$output/.building.XXXXXXXX")
+trap 'rm -r -- "$stage"' EXIT
+docker --context "$context" volume inspect "$volume" >/dev/null
+# Avoid a concurrent writer, including the normal SDK job.
+caffeinate -is docker --context "$context" run --rm --name ff-display-cef-build \
+  --pull=never --platform linux/amd64 --cpus=4 --memory=12g --memory-swap=20g \
+  -v "$volume:/work" -v "$PWD/shader-lab:/lab:ro" -w "$work" \
+  "$CEF_LAB_IMAGE" bash -ec 'test -f libcef.so; python3 /lab/link.py >&2; cat ff_shader_lab/libcef.so' \
+  > "$stage/libcef.so"
+file "$stage/libcef.so" | grep 'x86-64' >&2
+(cd "$stage" && shasum -a 256 libcef.so > SHA256SUMS)
+key=$(cut -d ' ' -f1 "$stage/SHA256SUMS")
+if [[ -d "$output/$key" ]]; then
+  (cd "$output/$key" && shasum -a 256 -c SHA256SUMS)
+else
+  mv "$stage" "$output/$key"
+  trap - EXIT
+fi
+echo "$output/$key"

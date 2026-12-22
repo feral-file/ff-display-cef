@@ -1,0 +1,49 @@
+# Bounded alpha experiment
+
+This is an opt-in lab build of ANGLE inside CEF 158. It leaves ordinary shader sources and the release SDK build alone. Use only on a trusted fixture under controlled render state.
+
+## Mechanism
+
+For nonnegative x, positive divisor q and an audited bound |f| ≤ B, both x + f·x/q and x − f·x/q are at most x·(1+B/q) in real arithmetic. When this upper bound is strictly below the alpha threshold the shader can discard before calling f, provided zero alpha is a no-op. The caller must provide enough numerical slack for the actual floating-point implementation and exclude invalid inputs.
+
+- optimize.mjs is an offline recognizer for a restricted straight-line GLSL pattern. It takes the function bound, valid input domain, purity, precision and blending contract from the caller. It does not prove them, inspect dynamic GL state or parse general GLSL. Keep it away from arbitrary input. Unrecognized patterns pass through unchanged.
+- pass.inc expands the resulting empty macro in ANGLE Shader::setSource, before shader hashing and translation. The original shader is unchanged. A stock engine sees an empty macro. The benchmark checks stderr for native activation.
+- build.mjs adapts a pinned test fixture. This is the only place with its source hash, shader semantics and benchmark entry point. The test fixes the random seed, controls the playhead and renders the same Three.js scene and camera for both shaders. The paced arm is a benchmark scheduler, separate from the renderer optimization.
+- Do not enable this for shaders with side effects, derivative-dependent control flow, observable coverage, nontrivial depth or stencil writes, blending that changes the destination at alpha zero, or unbounded arithmetic. The current prototype relies on explicit review. A release-quality pass needs compiler IR analysis and draw-state checks or a publisher opt-in with equivalent guarantees.
+
+## Incremental build
+
+Use a clean, already compiled Linux x64 Chromium 158.0.8127.108 tree matching the pinned CEF SDK. Keep the same absolute checkout path, sysroot, build arguments and toolchain. Verify the builder is idle first. Mount this directory read-only as /lab in the build container. In the existing out/Release_GN_x64 directory run
+
+```sh
+python3 /lab/link.py
+sha256sum ff_shader_lab/libcef.so
+```
+
+link.py uses the generated Ninja compile and link commands with the existing object files, a staged Shader.cpp and a private build directory. It does not refresh stale dependencies or package an SDK. It must never be used for release builds. A changed toolchain or updated source tree needs a normal full build first.
+
+## Benchmark
+
+Run the following from this directory on the build Mac. SOURCE is the pinned unmodified HTML. The repository does not distribute the artwork.
+
+```sh
+node --test optimize.test.mjs
+node build.mjs "$SOURCE" /tmp/candidate.html
+```
+
+Stage the DSO in a private directory on the device with links to the matching CEF resources and verify its digest. Use the dedicated lab player with no competing artwork. Keep the kiosk compositor running. run.py starts a temporary CEF window from the installed player, serves the test over a temporary loopback URL and collects WebGL results, Wayland feedback and hwmon samples. The hwmon indices in this harness are specific to the bench setup. Verify PPT, Tctl and card numbering before use. With run.py and candidate.html on that bench, run
+
+```sh
+LAB_DIR="$PRIVATE_RUNTIME" python3 run.py 40 < candidate.html > run.jsonl
+python3 report.py run.jsonl
+```
+
+A duration of zero runs pixel checks only. A timed run alternates original, optimized, paced, paced, optimized, original. Each arm has five seconds of warm-up. The 12.5 fps target uses an 80 ms deadline on the original 60 Hz display. Pixel comparison reads all four channels of the resolved WebGL drawing buffer before timing. Wayland timestamps count distinct presentations and do not establish that every scanout has different content. Power is sampled APU PPT, temperature is Tctl, and joules per presentation is mean PPT divided by presentation rate. Do not interpret short runs as a thermal soak.
+
+### Builder wrapper and second fixture
+
+On macOS from the repository root, set CEF_DOCKER_CONTEXT to the context containing the existing build, CEF_LAB_IMAGE to the local amd64 image with Python 3, and CEF_LAB_WORK to the exact absolute GN output path inside the container. Run scripts/build-shader-lab. It uses ff-display-cef-work unless CEF_LAB_VOLUME is set, builds with two jobs and writes the DSO plus SHA256SUMS under a digest-specific directory in the lab cache. It does not publish an SDK.
+
+For a second fixture, run `node shader-lab/smoke.mjs smoke.html` and pass that file to run.py with zero duration. It compares a small additive sine shader on both sides of the positive-divisor condition. The test rejects blank color buffers. Its diff field counts changed channels. The full-scene fixture counts changed pixels.
+
+For a matched-throughput comparison use `python3 run.py --matched 20` with the same LAB_DIR and stdin. This runs optimized, original, original at 10 FPS, optimized at 10 FPS twice, original at 10 FPS, original, optimized. Inspect the measured presentation rate in each arm before treating throughput as equal. GPU clock samples come from the AMD hwmon frequency sensor. All summary percentiles are per-window values averaged across repetitions.
