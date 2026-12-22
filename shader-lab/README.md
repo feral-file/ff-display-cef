@@ -130,3 +130,48 @@ python3 check-canvas.py sweep sweep.jsonl --stock stock-sweep.jsonl
 For original-shader timing, run `LAB_DIR="$LAB" python3 run.py 20 < cases/timing.html > timing.jsonl` and `python3 report.py timing.jsonl --original-only`. Alternate stock, lab, lab, stock with separate logs. Keep readbacks outside timing. A missing optimization marker means the run cannot establish that optimization's benefit.
 
 The p5 check compares eight resolved RGBA frames and one stable compositor RGB image with stock. This fixture requires a Y conversion. Forcing the opposite orientation and compensating with shader arithmetic changed every sampled frame, so leave the copy in place. Only scope.html must exercise both direct and converted draws. The PDF check compares a stable page render with colored shapes and text. These checks cover sampled output only. They cannot certify every artwork, document, frame or physical panel.
+
+## Slow frames after an idle gap on Rembrandt
+
+AMDGPU can power down the graphics engine between bursts of work. On the tested FF1, an idle interval followed by a graphics wake can leave sustained rendering slower. The workaround in gfxoff.py temporarily inhibits GFXOFF during heavy GPU use. The [kernel interface](https://docs.kernel.org/gpu/amdgpu/thermal.html#gfxoff) is device-wide. CEF runs unprivileged and needs no shader, resolution, clock, MSAA or pacing changes. No SDK build is required.
+
+This is an opt-in bench tool for the tested PCI ID. It samples overall GPU busy every 200 ms. Five consecutive samples at or above 90% acquire one inhibit. Ten below 60% release it. These thresholds are provisional and unrelated GPU workloads also count. Start before playback. The guard is preventive and may not recover a GPU already in the slow state. Disabling idle power saving can raise watts and temperature. Monitor both and keep hardware protections enabled.
+
+Start the helper separately from the player using an audited copy. Keep root privileges confined to this helper. Do not expose debugfs to the browser or give it sudo access.
+
+```sh
+sudo -n python3 -I -u - --card 1 --seconds 120 < gfxoff.py > run.guard
+```
+
+This command runs in the foreground. Use a second terminal for the unprivileged bench. The controller requires debugfs and exits if the device does not match or the feature is already inhibited at startup. It handles interruption, termination and hangup. Check for a matching release and final 1 after the helper exits. A hard kill or process crash can leave a driver reference held. Closing the descriptor does not release it. Never blindly write another enable request as another client could own that reference. A production rollout needs a supervisor that can handle that failure mode.
+
+### Reproduce the fault and check the guard
+
+On the builder, generate two deterministic workloads from the same source and seed.
+
+```sh
+node shader-lab/build.mjs "$SOURCE" gaps.html "$SEED" --gaps
+node shader-lab/build.mjs "$SOURCE" idle.html "$SEED" --idle-gaps
+```
+
+Use the installed runtime. Each probe keeps a single context alive through 16 intervals. The first includes short and zero gaps. The second skips four to eight animation callbacks between intervals to stress wake-up. Only the fixture injects delays. The sequence is fixed but actual gap durations depend on callback timing. Use separate logs and repeat with guard off, on, on, off. In each guarded run start the helper before launching CEF. Wait for release before comparing.
+
+```sh
+LAB_DIR="$STOCK" python3 run.py 2 < idle.html > idle.jsonl
+python3 gaps.py --idle-gaps idle.jsonl
+python3 gaps.py --idle-gaps --guard-log run.guard idle.jsonl
+```
+
+Use the last command only on a guarded run with a completed log. For short gaps use gaps.html and omit --idle-gaps from gaps.py. The first 350 ms and last 100 ms of active rendering in each interval are excluded from the presentation rate. The end record includes the deliberate gaps. Confirm the baseline reproduces the slow state before interpreting a negative result.
+
+### Verify the pixels independently
+
+Use the same installed CEF for both arms. Run the reference sweep pages, p5 normal page with --capture and PDF check described above. Capture each once with default power management. Repeat while running the helper with --verify-awake --seconds 120 so the inhibit stays active through low-load readbacks. Compare after the controller exits. The guard log and captures must come from the same device and boot.
+
+```sh
+python3 check-canvas.py sweep held.jsonl --stock reference.jsonl --guard-log verify.guard
+python3 check-canvas.py power held-p5.jsonl --stock reference-p5.jsonl --guard-log verify.guard
+python3 check-canvas.py pdf held-pdf.jsonl --stock reference-pdf.jsonl --guard-log verify.guard
+```
+
+Repeat the sweep with independent seeds. Timing alone cannot verify output. The sweep checks resolved RGBA. The p5 and PDF checks also cover a frozen compositor frame. None of these checks measure the physical panel.

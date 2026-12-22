@@ -14,6 +14,7 @@ parser.add_argument(
         "negative",
         "scope",
         "pdf",
+        "power",
         "normal",
         "cache",
         "share",
@@ -22,6 +23,11 @@ parser.add_argument(
 )
 parser.add_argument("run", type=Path)
 parser.add_argument("--stock", type=Path)
+parser.add_argument(
+    "--guard-log",
+    type=Path,
+    help="Require an uninterrupted GFXOFF hold throughout this run",
+)
 args = parser.parse_args()
 
 
@@ -86,6 +92,16 @@ def baseline():
 
 
 run = load(args.run)
+if args.guard_log:
+    from gaps import check_guard
+
+    check_guard(
+        args.guard_log.read_text(),
+        min(r["time"] for r in run),
+        max(r["time"] for r in run),
+    )
+elif args.mode == "power":
+    raise SystemExit("Supply --guard-log")
 markers = [row["marker"].split(":")[0] for row in run if "marker" in row]
 if args.mode == "sweep":
     stock = baseline()
@@ -134,7 +150,10 @@ else:
             "Unexpected stock activity",
         )
         require(frames(stock) == frames(run), "Resolved RGBA changed")
-        require("FF_BIND_CACHE" in markers, "No binding reuse")
+        if args.mode == "power":
+            require(not markers, "Unexpected renderer changes")
+        else:
+            require("FF_BIND_CACHE" in markers, "No binding reuse")
         require(one(run, "start") == one(run, "end") == "p5", "Missing timing interval")
         m = one(run, "metrics")
         if "cache" in args.mode:
