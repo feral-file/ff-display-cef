@@ -1,0 +1,46 @@
+<!doctype html>
+<style>* { margin: 0 }</style>
+<canvas width="3840" height="2160"></canvas>
+<script>
+async function testPreserve() {
+  const send = (data) =>
+    fetch(location.href, { method: "POST", body: JSON.stringify(data) });
+  const tick = () => new Promise(requestAnimationFrame);
+  try {
+    const cv = document.querySelector("canvas");
+    const g = cv.getContext("webgl", {
+      antialias: true, preserveDrawingBuffer: true, premultipliedAlpha: false,
+    });
+    if (!g || g.getParameter(g.SAMPLES) !== 4) throw Error("Expected 4x MSAA");
+    const a = new Uint8Array(cv.width * cv.height * 4);
+    const b = new Uint8Array(a.length);
+    const frames = [];
+    function read(dst) {
+      g.readPixels(0, 0, cv.width, cv.height, g.RGBA, g.UNSIGNED_BYTE, dst);
+      if (g.isContextLost() || g.getError()) throw Error("GL error");
+    }
+    g.clearColor(0.1, 0.35, 0.6, 0.9);
+    g.clear(g.COLOR_BUFFER_BIT);
+    for (let i = 0; i < 8; i++) {
+      g.enable(g.SCISSOR_TEST);
+      g.scissor(i * 320, 200 + i * 75, 470, 331);
+      g.clearColor(i / 9, 1 - i / 10, 0.35, 0.2 + i / 10);
+      g.clear(g.COLOR_BUFFER_BIT);
+      g.disable(g.SCISSOR_TEST);
+      read(a);
+      await tick();
+      await tick();
+      read(b);
+      let diff = 0;
+      for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) diff++;
+      const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", b));
+      const hash = Array.from(bytes, n => n.toString(16).padStart(2, "0")).join("");
+      frames.push({index: i, w: cv.width, h: cv.height, diff, hash});
+    }
+    await send({done: true, frames});
+  } catch (e) {
+    await send({error: String(e)});
+  }
+}
+testPreserve();
+</script>

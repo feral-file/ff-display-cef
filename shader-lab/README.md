@@ -70,3 +70,12 @@ node shader-lab/build.mjs "$SOURCE" sweep.html "$SEED" --sweep --cpu
 ```
 
 Use run.py with duration 0 for both, first with LAB_DIR pointing at the installed CEF directory for reference.html, then the lab directory for sweep.html. Save stdout as stock.jsonl and lab.jsonl respectively. Run `python3 shader-lab/report.py lab.jsonl stock.jsonl`. The sweep checks 48 evenly spaced poses offset by half a step. It requires 48 distinct SHA-256 hashes of stock RGBA readbacks matching the unmodified shader in the lab engine. Each lab variant is then checked directly against those original bytes at each pose. This isolates any change introduced by relinking CEF from the effect of the individual optimizations.
+
+## Blink preserved MSAA export experiment
+
+With the same builder inputs, use `CEF_LAB_MODE=preserved-msaa scripts/build-shader-lab` from the repository root. This builds a separate Blink experiment with stock ANGLE. The default mode still builds the ANGLE experiment. Neither changes SDK packaging.
+
+A preserved WebGL canvas normally keeps its resolved color buffer and copies it for the compositor. For explicit multisample resolve with no staging texture, the multisample framebuffer can preserve the contents. The experiment transfers the resolved image through the existing mailbox path and marks the new texture unresolved for future reads. It keeps depth, stencil, alpha and preservation settings. Other paths use the original code. This is for isolated testing. Before deployment verify resizing, context loss, hidden canvases, cross-context snapshots, color management, memory pressure and final composited output.
+
+1. Run `run.py 0` twice with preserve.html on stdin, using stock and experimental LAB_DIR respectively. It compares every channel before and after two animation callbacks on eight partial updates. Run `python3 compare.py --preserved-msaa stock.jsonl lab.jsonl`. It checks activation, a zero byte difference and eight distinct matching 4K hashes.
+2. Use `node portfolio.mjs "$ROOT" "$OUT" --time-p5` on the builder. Repeat the same procedure with uneasy.html. The seeded p5 test measures 600 draw intervals after frame 90 and reads back frames 690–697 separately. Alternate library order. Compare distinct Wayland presentation timestamps and hwmon samples within the start/end events. A capped 60 Hz work should be judged on power at matched cadence.

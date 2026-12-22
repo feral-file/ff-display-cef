@@ -14,6 +14,18 @@ function install() {
   addEventListener("unhandledrejection", (e) =>
     send({ error: String(e.reason) }),
   );
+  let start;
+  window.measureP5 = (n, g) => {
+    if (n === 90) {
+      start = performance.now();
+      send({ start: "p5" });
+    }
+    if (n === 690) {
+      const elapsed = performance.now() - start;
+      send({ end: "p5", elapsed, fps: 600000 / elapsed });
+    }
+    if (n >= 690) window.takeSample(g);
+  };
   const pending = [];
   window.takeSample = (g) => {
     if (frame >= 8) return;
@@ -56,7 +68,12 @@ const p5 = read("uneasy-dream/sketch.js")
       ");",
   )
   .replace("time = millis()*0.001", "time = frameCount / 30")
-  .replace("resetShader();", "resetShader();if(frameCount>=90)takeSample(gl);");
+  .replace(
+    "resetShader();",
+    process.argv.includes("--time-p5")
+      ? "resetShader();measureP5(frameCount,gl);"
+      : "resetShader();if(frameCount>=90)takeSample(gl);",
+  );
 writeFileSync(
   join(output, "uneasy.html"),
   "<!doctype html>" +

@@ -75,6 +75,8 @@ with tempfile.TemporaryDirectory() as profile, http.server.HTTPServer(
                 emit({"present": line.strip()})
             elif "FF_CEF_BOUNDED_ALPHA:" in line:
                 emit({"native": True})
+            elif "FF_EXPORT_MSAA:" in line:
+                emit({"preserved_msaa": True})
             elif "ERROR:" in line and not done.is_set():
                 print(line[:240], file=sys.stderr)
 

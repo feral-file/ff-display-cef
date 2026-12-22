@@ -8,6 +8,11 @@ context=${CEF_DOCKER_CONTEXT:-colima-cef}
 volume=${CEF_LAB_VOLUME:-ff-display-cef-work}
 work=${CEF_LAB_WORK:-/work/$CEF_COMMIT/chromium/src/out/Release_GN_x64}
 output=${CEF_LAB_OUTPUT:-"$HOME/Library/Caches/ff-display-cef/lab"}
+case "${CEF_LAB_MODE:-angle}" in
+  angle) directory=ff_shader_lab ;;
+  preserved-msaa) directory=ff_export_lab ;;
+  *) echo "Unknown CEF_LAB_MODE" >&2; exit 2 ;;
+esac
 mkdir -p "$output"
 stage=$(mktemp -d "$output/.building.XXXXXXXX")
 trap 'rm -r -- "$stage"' EXIT
@@ -15,8 +20,9 @@ docker --context "$context" volume inspect "$volume" >/dev/null
 # Avoid a concurrent writer, including the normal SDK job.
 caffeinate -is docker --context "$context" run --rm --name ff-display-cef-build \
   --pull=never --platform linux/amd64 --cpus=4 --memory=12g --memory-swap=20g \
+  -e CEF_LAB_MODE="${CEF_LAB_MODE:-angle}" -e LAB_OUT="$directory" \
   -v "$volume:/work" -v "$PWD/shader-lab:/lab:ro" -w "$work" \
-  "$CEF_LAB_IMAGE" bash -ec 'test -f libcef.so; python3 /lab/link.py >&2; cat ff_shader_lab/libcef.so' \
+  "$CEF_LAB_IMAGE" bash -ec 'test -f libcef.so; python3 /lab/link.py >&2; cat "$LAB_OUT/libcef.so"' \
   > "$stage/libcef.so"
 file "$stage/libcef.so" | grep 'x86-64' >&2
 (cd "$stage" && shasum -a 256 libcef.so > SHA256SUMS)
