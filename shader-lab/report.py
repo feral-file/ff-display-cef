@@ -18,7 +18,9 @@ if any("start" in x or "end" in x for x in data):
     arms = ["base", "guard", "paced", "paced", "guard", "base"]
     if cpu:
         arms = ["base", "guard", "cpu", "neural", "neural", "cpu", "guard", "base"]
-    if any(x.get("start") == "equalBase" for x in data):
+    if any(x.get("start") == "equalCPU" for x in data):
+        arms = ["equalBase", "equalCPU", "equalCPU", "equalBase"]
+    elif any(x.get("start") == "equalBase" for x in data):
         arms = [
             "guard",
             "base",
@@ -82,7 +84,7 @@ print(
 for k, values in by.items():
     print(k, *[round(st.mean(col), 3) for col in zip(*values)])
 if cpu:
-    for mode in ("cpu", "neural"):
+    for mode in ("cpu", "neural", "equalCPU"):
         totals = defaultdict(float)
         for row in data:
             if row.get("end") == mode:

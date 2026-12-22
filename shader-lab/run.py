@@ -9,7 +9,11 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument(
     "seconds", type=int, help="Seconds per arm, 0 for pixel checks only"
 )
-parser.add_argument("--matched", action="store_true", help="Use paired 10 fps arms")
+parser.add_argument(
+    "--matched",
+    action="store_true",
+    help="Paired cadence (12 fps with --cpu fixture, otherwise 10 fps)",
+)
 args = parser.parse_args()
 if args.seconds < 0:
     parser.error("Provide a nonnegative duration")

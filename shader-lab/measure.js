@@ -80,23 +80,26 @@ window.benchmark = async (t, o, n) => {
     }
   }
   const seconds = Number(location.search.slice(1));
-  const modes = cpuLab
-    ? ["base", "guard", "cpu", "neural", "neural", "cpu", "guard", "base"]
-    : seconds < 0
-      ? [
-          "guard",
-          "base",
-          "equalBase",
-          "equalGuard",
-          "equalGuard",
-          "equalBase",
-          "base",
-          "guard",
-        ]
-      : ["base", "guard", "paced", "paced", "guard", "base"];
+  const sameRate = cpuLab && seconds < 0;
+  const modes = sameRate
+    ? ["equalBase", "equalCPU", "equalCPU", "equalBase"]
+    : cpuLab
+      ? ["base", "guard", "cpu", "neural", "neural", "cpu", "guard", "base"]
+      : seconds < 0
+        ? [
+            "guard",
+            "base",
+            "equalBase",
+            "equalGuard",
+            "equalGuard",
+            "equalBase",
+            "base",
+            "guard",
+          ]
+        : ["base", "guard", "paced", "paced", "guard", "base"];
   if (seconds)
     for (const mode of modes) {
-      cache?.reset(mode);
+      cache?.reset(mode === "equalCPU" ? "cpu" : mode);
       use(mode === "base" || mode === "equalBase" ? original : variant);
       const tick = () =>
         new Promise((resolve) => raf(() => resolve(performance.now())));
@@ -112,7 +115,8 @@ window.benchmark = async (t, o, n) => {
       while (now - start < Math.abs(seconds) * 1000) {
         draw(((now - start) % 10000) / 10000);
         frames++;
-        const deadline = start + frames * (seconds < 0 ? 100 : 80);
+        const deadline =
+          start + frames * (sameRate ? 1000 / 12 : seconds < 0 ? 100 : 80);
         do {
           now = await tick();
         } while (
