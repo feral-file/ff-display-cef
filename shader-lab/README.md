@@ -47,3 +47,13 @@ On macOS from the repository root, set CEF_DOCKER_CONTEXT to the context contain
 For a second fixture, run `node shader-lab/smoke.mjs smoke.html` and pass that file to run.py with zero duration. It compares a small additive sine shader on both sides of the positive-divisor condition. The test rejects blank color buffers. Its diff field counts changed channels. The full-scene fixture counts changed pixels.
 
 For a matched-throughput comparison use `python3 run.py --matched 20` with the same LAB_DIR and stdin. This runs optimized, original, original at 10 FPS, optimized at 10 FPS twice, original at 10 FPS, original, optimized. Inspect the measured presentation rate in each arm before treating throughput as equal. GPU clock samples come from the AMD hwmon frequency sensor. All summary percentiles are per-window values averaged across repetitions.
+
+## CPU and learned prefetch experiment
+
+Pass `--cpu` after the seed in build.mjs to compare the reference, AST guard, AST plus cached geometry filtering and the same cache with speculative prefetch. Time windows run in both orders. Every timed arm uses real view matrices and includes dynamic vertex index uploads. Counters in the end events include the five-second warm-up. Predictions are never used to choose the indices drawn.
+
+The fixture adapter in cpu.js requires immutable, shared, indexed geometry and an orthographic projection. Its UV and power law assumptions belong to the fixture. cache.mjs stores up to 128 candidate interval lists keyed by inward-rounded bounds. It projects triangles again for every draw and keeps thin or uncertain triangles. This is an experimental numerical heuristic under MSAA. Do not infer exactness beyond verified samples. Invalidate the cache if the mesh or index order changes.
+
+predict.mjs implements an online CPU network with three inputs, six tanh hidden units and a scalar delta estimate. It updates from the last observation and prefetches candidate lists for the next uniform estimate. The renderer always uses the real uniform for lookup, computes misses synchronously and never interpolates pixels. Compare the hold, linear and network counters to forecasts. Prefetched entries may never be needed. The neural arm is off by default.
+
+For unannotated regression checks run portfolio.mjs with the burn-in load root and an output directory. It packages Evolved and Uneasy Dream separately with fixed randomness, advances Evolved past its title and controls the p5 animation clock. Run these with zero duration against the stock and lab libraries, and compare the eight resolved RGBA hashes within each fixture. These are fallback checks, not examples of automatic acceleration.

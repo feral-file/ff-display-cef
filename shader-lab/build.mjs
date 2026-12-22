@@ -20,7 +20,19 @@ const variant = specialize(shader, {
 });
 if (variant === shader) throw Error("no specialization");
 console.log(variant.slice(-420));
-const harness = readFileSync(new URL("measure.js", import.meta.url), "utf8");
+const cpu = process.argv.includes("--cpu");
+const harness =
+  "const cpuLab=" +
+  cpu +
+  ";\n" +
+  (cpu ? ["cache.mjs", "predict.mjs", "cpu.js", "measure.js"] : ["measure.js"])
+    .map((f) =>
+      readFileSync(new URL(f, import.meta.url), "utf8").replace(
+        /^export /gm,
+        "",
+      ),
+    )
+    .join("\n");
 writeFileSync(
   dest,
   html

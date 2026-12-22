@@ -34,12 +34,14 @@ window.benchmark = async (t, o, n) => {
       child.material.needsUpdate = true;
     }
   };
+  const cache = cpuLab ? attachCache(g, o, n) : null;
   const draw = (phase) => {
     const r = 2 * phase * Math.PI;
     o.rotation.y = r;
     for (const c of o.children)
       c.material.uniforms.divider.value = 4 + 1.5 * Math.cos(r);
     t.render(o, n);
+    cache?.next(o.children[0].material.uniforms.divider.value);
   };
   const a = new Uint8Array(width * height * 4),
     b = new Uint8Array(a.length);
@@ -49,28 +51,38 @@ window.benchmark = async (t, o, n) => {
       throw Error("bad frame");
   };
   for (const phase of [0, 0.0713, 0.25, 0.371, 0.5, 0.602, 0.75, 0.956]) {
+    cache?.reset("base");
     use(original);
     draw(phase);
     read(a);
-    use(variant);
-    draw(phase);
-    read(b);
-    let diff = 0,
-      max = 0;
-    for (let j = 0; j < a.length; j += 4) {
-      let d = 0;
-      for (let k = j; k < j + 4; k++) d = Math.max(d, Math.abs(a[k] - b[k]));
-      if (d) {
-        diff++;
-        max = Math.max(max, d);
+    for (const mode of cpuLab ? ["guard", "cpu", "neural"] : ["guard"]) {
+      cache?.reset(mode);
+      if (mode === "neural") {
+        // Warm the predictor and preserve speculative entries during readback.
+        for (let lag = 8; lag > 0; lag--)
+          cache.next(4 + 1.5 * Math.cos(2 * Math.PI * (phase - lag / 150)));
       }
+      use(variant);
+      draw(phase);
+      read(b);
+      let diff = 0,
+        max = 0;
+      for (let j = 0; j < a.length; j += 4) {
+        let d = 0;
+        for (let k = j; k < j + 4; k++) d = Math.max(d, Math.abs(a[k] - b[k]));
+        if (d) {
+          diff++;
+          max = Math.max(max, d);
+        }
+      }
+      await send({ phase, mode, diff, max, stats: cache?.summary() });
+      if (diff) throw Error("pixel mismatch");
     }
-    await send({ phase, diff, max });
-    if (diff) throw Error("pixel mismatch");
   }
   const seconds = Number(location.search.slice(1));
-  const modes =
-    seconds < 0
+  const modes = cpuLab
+    ? ["base", "guard", "cpu", "neural", "neural", "cpu", "guard", "base"]
+    : seconds < 0
       ? [
           "guard",
           "base",
@@ -84,6 +96,7 @@ window.benchmark = async (t, o, n) => {
       : ["base", "guard", "paced", "paced", "guard", "base"];
   if (seconds)
     for (const mode of modes) {
+      cache?.reset(mode);
       use(mode === "base" || mode === "equalBase" ? original : variant);
       const tick = () =>
         new Promise((resolve) => raf(() => resolve(performance.now())));
@@ -110,6 +123,7 @@ window.benchmark = async (t, o, n) => {
       if (g.getError() || g.isContextLost()) throw Error("GL error");
       await send({
         end: mode,
+        stats: cache?.summary(),
         frames,
         elapsed: now - start,
         fps: (frames * 1000) / (now - start),

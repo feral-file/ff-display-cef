@@ -9,10 +9,15 @@ data = [json.loads(line) for line in open(sys.argv[1])]
 assert any(x.get("done") for x in data) and not any("error" in x for x in data)
 assert any(x.get("native") for x in data), "missing native activation"
 poses = [x for x in data if "phase" in x]
-assert len(poses) == len({x["phase"] for x in poses}) == 8
+cpu = any(x.get("mode") == "cpu" for x in poses)
+assert len(poses) == (24 if cpu else 8)
+for mode in (["guard", "cpu", "neural"] if cpu else ["guard"]):
+    assert len({x["phase"] for x in poses if x.get("mode", "guard") == mode}) == 8
 assert all(x["diff"] == 0 for x in poses)
 if any("start" in x or "end" in x for x in data):
     arms = ["base", "guard", "paced", "paced", "guard", "base"]
+    if cpu:
+        arms = ["base", "guard", "cpu", "neural", "neural", "cpu", "guard", "base"]
     if any(x.get("start") == "equalBase" for x in data):
         arms = [
             "guard",
@@ -76,3 +81,33 @@ print(
 )
 for k, values in by.items():
     print(k, *[round(st.mean(col), 3) for col in zip(*values)])
+if cpu:
+    for mode in ("cpu", "neural"):
+        totals = defaultdict(float)
+        for row in data:
+            if row.get("end") == mode:
+                for key, val in row["stats"].items():
+                    totals[key] += val
+        if not totals:
+            continue
+        assert totals["draws"] > 0 and totals["removed"] > 0
+        print(
+            mode,
+            "draws",
+            int(totals["draws"]),
+            "cached",
+            int(totals["hits"]),
+            "prefetched",
+            int(totals["prefetched"]),
+            "removed triangles",
+            int(totals["removed"] / 3),
+        )
+        if mode == "neural":
+            assert totals["forecasts"] > 0
+            print(
+                "next-key accuracy",
+                {
+                    k: round(totals[k] / totals["forecasts"], 5)
+                    for k in ("hold", "linear", "network")
+                },
+            )
