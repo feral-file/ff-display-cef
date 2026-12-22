@@ -45,12 +45,7 @@ export function specialize(source, contract) {
     spec.input !== x
   )
     return source;
-  if (
-    !scale ||
-    !divisor ||
-    scale !== x ||
-    source.includes("FF_CEF_BOUNDED_ALPHA")
-  )
+  if (!scale || !divisor || scale !== x || source.includes("ffPureBound"))
     return source;
   // Reject extra arithmetic captured between the call and its scaling factors.
   let depth = 0;
@@ -75,20 +70,22 @@ export function specialize(source, contract) {
       return source;
   }
   const at = start + decl.index;
-  const hook = "#define FF_CEF_BOUNDED_ALPHA(x, divisor, limit, bound, low)\n";
-  const args = [
-    x,
-    divisor,
-    threshold,
-    spec.maxAbs.toExponential(9),
-    spec.minInput.toExponential(9),
-  ];
+  // Pass only the range contract. ANGLE independently resolves the scale,
+  // divisor, target and condition by typed AST node and variable identity.
+  const hook =
+    "highp float ffPureBound(highp float x, highp float b, highp float lo){return x;}\n";
+  const call = at + decl[0].indexOf(fn, decl[0].indexOf("=") + 1);
+  const end = call + decl[0].slice(call - at).lastIndexOf(")") + 1;
   return (
     hook +
-    source.slice(0, at) +
-    "FF_CEF_BOUNDED_ALPHA(" +
-    args.join(", ") +
-    ");\n" +
-    source.slice(at)
+    source.slice(0, call) +
+    "ffPureBound(" +
+    source.slice(call, end) +
+    ", " +
+    spec.maxAbs.toExponential(9) +
+    ", " +
+    spec.minInput.toExponential(9) +
+    ")" +
+    source.slice(end)
   );
 }

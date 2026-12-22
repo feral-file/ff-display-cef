@@ -7,9 +7,9 @@ This is an opt-in lab build of ANGLE inside CEF 158. It leaves ordinary shader s
 For nonnegative x, positive divisor q and an audited bound |f| ≤ B, both x + f·x/q and x − f·x/q are at most x·(1+B/q) in real arithmetic. When this upper bound is strictly below the alpha threshold the shader can discard before calling f, provided zero alpha is a no-op. The caller must provide enough numerical slack for the actual floating-point implementation and exclude invalid inputs.
 
 - optimize.mjs is an offline recognizer for a restricted straight-line GLSL pattern. It takes the function bound, valid input domain, purity, precision and blending contract from the caller. It does not prove them, inspect dynamic GL state or parse general GLSL. Keep it away from arbitrary input. Unrecognized patterns pass through unchanged.
-- pass.inc expands the resulting empty macro in ANGLE Shader::setSource, before shader hashing and translation. The original shader is unchanged. A stock engine sees an empty macro. The benchmark checks stderr for native activation.
+- pass.inc runs on the typed ANGLE AST before simplification. It checks declaration and use identity, types, qualifiers, arithmetic, the zero-alpha alternative and the fragment output. A stock engine evaluates the identity function ffPureBound. The lab compiler inserts a conditional discard and updates HasDiscard. This supports the reviewed ESSL 100 three-statement form only. The benchmark checks stderr for native activation.
 - build.mjs adapts a pinned test fixture. This is the only place with its source hash, shader semantics and benchmark entry point. The test fixes the random seed, controls the playhead and renders the same Three.js scene and camera for both shaders. The paced arm is a benchmark scheduler, separate from the renderer optimization.
-- Do not enable this for shaders with side effects, derivative-dependent control flow, observable coverage, nontrivial depth or stencil writes, blending that changes the destination at alpha zero, or unbounded arithmetic. The current prototype relies on explicit review. A release-quality pass needs compiler IR analysis and draw-state checks or a publisher opt-in with equivalent guarantees.
+- Do not enable this for shaders with side effects, derivative-dependent control flow, observable coverage, nontrivial depth or stencil writes, blending that changes the destination at alpha zero, or unbounded arithmetic. The current prototype relies on explicit review. A release-quality pass needs verified function ranges and draw-state checks or a publisher opt-in with equivalent guarantees.
 
 ## Incremental build
 
@@ -20,7 +20,7 @@ python3 /lab/link.py
 sha256sum ff_shader_lab/libcef.so
 ```
 
-link.py uses the generated Ninja compile and link commands with the existing object files, a staged Shader.cpp and a private build directory. It does not refresh stale dependencies or package an SDK. It must never be used for release builds. A changed toolchain or updated source tree needs a normal full build first.
+link.py uses the generated Ninja compile and link commands with the existing object files, a staged Compiler.cpp and a private build directory. It does not refresh stale dependencies or package an SDK. It must never be used for release builds. A changed toolchain or updated source tree needs a normal full build first.
 
 ## Benchmark
 

@@ -21,7 +21,7 @@ test("annotates a bounded sine function independent of symbol names", () => {
   const result = specialize(source, contract);
   assert.match(
     result,
-    /FF_CEF_BOUNDED_ALPHA\(weight, gain, cutoff, 1\.000000000e\+0, 0\.000000000e\+0\);/,
+    /ffPureBound\(wave\(cos\(weight\)\), 1\.000000000e\+0, 0\.000000000e\+0\)/,
   );
   assert.equal(specialize(result, contract), result);
 });
