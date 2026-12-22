@@ -1,0 +1,136 @@
+--- a/components/feral-display/include/ff/surface.hpp
++++ b/components/feral-display/include/ff/surface.hpp
+@@ -14,6 +14,7 @@
+   int width = 0, height = 0;
+   uint64_t frames = 0, display_revision = 0;
+   bool accelerated = false;
++  bool imported_without_alpha = false;
+   // Windowed browsers can keep a compositor buffer locked across UI redraws.
+   std::shared_ptr<void> producer_buffer;
+   mutable void* read_fence = nullptr;
+--- a/components/feral-display/include/ff/display.hpp
++++ b/components/feral-display/include/ff/display.hpp
+@@ -8,6 +8,14 @@
+ bool allows_display_override(const Json& display, const std::string& field);
+
+ struct Bounds { int x, y, width, height; };
++
++// With premultiplied source-over, only a fully opaque source can discard
++// destination color and alpha. Require the entire drawable to be covered.
++inline bool opaque_overwrite(bool enabled, bool no_alpha, float opacity,
++                             Bounds rect, int width, int height) {
++  return enabled && no_alpha && opacity == 1.f && width > 0 && height > 0 &&
++         rect.x == 0 && rect.y == 0 && rect.width == width && rect.height == height;
++}
+ // DP1 percentage padding is vh vertically and vw horizontally. Keep at least
+ // one pixel available even for an authored margin larger than half the output.
+ bool hard_pixel_edges(const Json& display,int source_width,int source_height,int width,int height);
+--- a/components/feral-display/include/ff/presentation.hpp
++++ b/components/feral-display/include/ff/presentation.hpp
+@@ -87,6 +87,8 @@
+   int pointer_size_ = 0, pointer_hotspot_ = 0;
+   uint64_t pointer_active_ = 0, gpu_copies_ = 0, cpu_copies_ = 0, swaps_ = 0;
+   uint64_t direct_imports_ = 0;
++  bool opaque_pass_ = false;
++  uint64_t opaque_draws_ = 0;
+   uint64_t coalesced_frames_ = 0;
+   double copy_ms_ = 0;
+   FrameTiming copy_fence_timing_, copy_timing_, swap_timing_, frame_timing_;
+--- a/components/feral-display/src/presentation.cpp
++++ b/components/feral-display/src/presentation.cpp
+@@ -10,6 +10,8 @@
+ #include <algorithm>
+ #include <chrono>
+ #include <cmath>
++#include <cstdlib>
++#include <string_view>
+ #include <iostream>
+
+ namespace ff {
+@@ -47,6 +49,8 @@
+   // Submit without that wait; host composition remains bounded to 60 Hz.
+   require(SDL_GL_SetSwapInterval(0) == 0, "graphics_error", SDL_GetError()); SDL_GL_GetDrawableSize(window_, &width_, &height_); SDL_ShowCursor(SDL_DISABLE);
+   feedback_ = std::make_unique<PresentationFeedback>(window_, timing_samples);
++  if (const char* value = std::getenv("FF_LAB_OPAQUE_PASS"))
++    opaque_pass_ = std::string_view(value) == "1";
+   SDL_StartTextInput();
+   const char* vertex = "#version 300 es\nconst vec2 p[4]=vec2[4](vec2(-1,-1),vec2(1,-1),vec2(-1,1),vec2(1,1));out vec2 uv;void main(){gl_Position=vec4(p[gl_VertexID],0,1);uv=vec2((p[gl_VertexID].x+1.)/2.,(1.-p[gl_VertexID].y)/2.);}";
+   const char* fragment = "#version 300 es\nprecision mediump float;in vec2 uv;uniform sampler2D tex;uniform float opacity;out vec4 color;void main(){color=texture(tex,uv)*opacity;}";
+@@ -142,6 +146,7 @@
+     surface.width = width;
+     surface.height = height;
+     surface.accelerated = true;
++    surface.imported_without_alpha = format == DRM_FORMAT_XRGB8888 || format == DRM_FORMAT_XBGR8888;
+     surface.producer_buffer = std::move(producer_buffer);
+     ++surface.frames;
+     ++direct_imports_;
+@@ -187,6 +192,7 @@
+ void Presentation::software(Surface& surface, const void* data, int width, int height) {
+   require(diagnostic_cpu_, "acceleration_unavailable", "CEF returned CPU frames; accelerated playback is required");
+   activate();
++  surface.imported_without_alpha = false;
+   allocate(surface, width, height);
+   // CEF BGRA -> RGBA. This explicit diagnostic path is counted and never
+   // silently enabled on a production device.
+@@ -393,18 +399,32 @@
+   if (draw_key_ == key || !draw_clock_.due(now)) return std::nullopt;
+   draw_key_ = key;
+   activate();
+-  glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,width_,height_);glClearColor(eased.red,eased.green,eased.blue,1);glClear(GL_COLOR_BUFFER_BIT);
++  glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,width_,height_);
+   // Device setup can explicitly own the screen while playback sleeps. In its
+   // absence sleep is black, including recent cursor and retained error UI.
+   if(playback.state()["sleeping"]==true&&playback.overlay().is_null()){
+     glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);
+     return FrameSubmission{nullptr};
+   }
+-  glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+-  if (stage && blend.outgoing && blend.outgoing->texture && blend.outgoing_opacity > 0)
+-    artwork_quad(*blend.outgoing, eased.bounds, blend.outgoing_opacity);
+-  if (stage && artwork && artwork->texture && blend.opacity > 0)
++  const bool overwrite = stage && artwork && artwork->texture && artwork->producer_buffer &&
++      !blend.outgoing && !backdrop && artwork->width == width_ && artwork->height == height_ &&
++      opaque_overwrite(opaque_pass_, artwork->imported_without_alpha, blend.opacity,
++                       eased.bounds, width_, height_);
++  glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
++  if (overwrite) {
++    // Same shader, texture and producer fence. Restore blending before all UI draws.
++    glDisable(GL_BLEND);
+     artwork_quad(*artwork, eased.bounds, blend.opacity);
++    glEnable(GL_BLEND);
++    ++opaque_draws_;
++  } else {
++    glClearColor(eased.red,eased.green,eased.blue,1);glClear(GL_COLOR_BUFFER_BIT);
++    glEnable(GL_BLEND);
++    if (stage && blend.outgoing && blend.outgoing->texture && blend.outgoing_opacity > 0)
++      artwork_quad(*blend.outgoing, eased.bounds, blend.outgoing_opacity);
++    if (stage && artwork && artwork->texture && blend.opacity > 0)
++      artwork_quad(*artwork, eased.bounds, blend.opacity);
++  }
+   if(backdrop&&backdrop->texture&&backdrop_opacity>0)artwork_quad(*backdrop,{0,0,width_,height_},backdrop_opacity);
+   auto overlay = playback.overlay();
+   if (!overlay.is_null()) {
+@@ -485,6 +505,7 @@
+           {"cpuCopies", cpu_copies_},
+           {"coalescedFrames", coalesced_frames_},
+           {"directTextureImports", direct_imports_},
++          {"opaqueOverwriteDraws", opaque_draws_},
+           {"copyMilliseconds", copy_ms_},
+           {"swaps", swaps_},
+           {"copyTiming", copy_timing_.json()},
+--- a/components/feral-display/tests/display_test.cpp
++++ b/components/feral-display/tests/display_test.cpp
+@@ -10,6 +10,13 @@
+ ff::Json playlist(){return {{"items",{{{"source","https://example.org/same"},{"duration",0}},{{"source","https://example.org/same"},{"duration",0}}}}};}
+ }
+ int main(){
++ constexpr ff::Bounds full{0,0,1920,1920};
++ check(ff::opaque_overwrite(true,true,1,full,1920,1920),"opaque fullscreen");
++ check(!ff::opaque_overwrite(false,true,1,full,1920,1920),"opt in required");
++ check(!ff::opaque_overwrite(true,false,1,full,1920,1920),"alpha format");
++ check(!ff::opaque_overwrite(true,true,.999f,full,1920,1920),"fading");
++ check(!ff::opaque_overwrite(true,true,1,{1,0,1920,1920},1920,1920),"offset");
++ check(!ff::opaque_overwrite(true,true,1,full,1920,2160),"margins");
+  auto dir=std::filesystem::temp_directory_path()/("ff-display-"+ff::uuid());std::filesystem::create_directory(dir);
+  try{
+   ff::FramePair frames;frames.capture.texture=10;frames.capture.display_revision=1;frames.captured();frames.submitted();
