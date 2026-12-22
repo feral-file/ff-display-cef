@@ -62,7 +62,9 @@ window.benchmark = async (t, o, n) => {
     if (originalOnly) continue;
     if (sweep) {
       const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", a));
-      const hash = Array.from(bytes, (v) => v.toString(16).padStart(2, "0")).join("");
+      const hash = Array.from(bytes, (v) =>
+        v.toString(16).padStart(2, "0"),
+      ).join("");
       originals.push({ phase, hash });
       if (reference) continue;
     }
@@ -92,23 +94,26 @@ window.benchmark = async (t, o, n) => {
   }
   if (sweep) return send({ done: true, originals });
   const seconds = Number(location.search.slice(1));
+  if (gaps && seconds < 2) throw Error("Use at least two seconds per gap");
   const sameRate = cpuLab && seconds < 0;
-  const modes = originalOnly ? ["base"] : sameRate
-    ? ["equalBase", "equalCPU", "equalCPU", "equalBase"]
-    : cpuLab
-      ? ["base", "guard", "cpu", "neural", "neural", "cpu", "guard", "base"]
-      : seconds < 0
-        ? [
-            "guard",
-            "base",
-            "equalBase",
-            "equalGuard",
-            "equalGuard",
-            "equalBase",
-            "base",
-            "guard",
-          ]
-        : ["base", "guard", "paced", "paced", "guard", "base"];
+  const modes = originalOnly
+    ? ["base"]
+    : sameRate
+      ? ["equalBase", "equalCPU", "equalCPU", "equalBase"]
+      : cpuLab
+        ? ["base", "guard", "cpu", "neural", "neural", "cpu", "guard", "base"]
+        : seconds < 0
+          ? [
+              "guard",
+              "base",
+              "equalBase",
+              "equalGuard",
+              "equalGuard",
+              "equalBase",
+              "base",
+              "guard",
+            ]
+          : ["base", "guard", "paced", "paced", "guard", "base"];
   if (seconds)
     for (const mode of modes) {
       cache?.reset(mode === "equalCPU" ? "cpu" : mode);
@@ -119,6 +124,37 @@ window.benchmark = async (t, o, n) => {
       while (performance.now() - warm < 5000) {
         draw((performance.now() - warm) / 10000);
         await tick();
+      }
+      if (gaps) {
+        // Same process, shader, geometry and 4K targets. Vary only the
+        // number of idle animation callbacks before each timed interval.
+        const start = performance.now();
+        const pending = [send({ start: mode })];
+        let frames = 0,
+          now = start;
+        const sequence = idleGaps
+          ? [0, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 5, 5, 4, 6, 8]
+          : [0, 1, 1, 2, 1, 3, 1, 0, 2, 1, 4, 1, 2, 0, 1, 1];
+        for (const gap of sequence) {
+          const before = performance.now();
+          for (let i = 0; i < gap; i++) now = await tick();
+          const since = performance.now();
+          pending.push(send({ gap, delay: since - before, frames }));
+          do {
+            draw(((now - start) % 10000) / 10000);
+            frames++;
+            now = await tick();
+          } while (now - since < seconds * 1000);
+        }
+        if (g.getError() || g.isContextLost()) throw Error("GL error");
+        await send({
+          end: mode,
+          frames,
+          elapsed: now - start,
+          fps: (frames * 1000) / (now - start),
+        });
+        await Promise.all(pending);
+        continue;
       }
       await send({ start: mode });
       const start = await tick();

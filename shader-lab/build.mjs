@@ -5,7 +5,9 @@ const args = process.argv.slice(2);
 const [src, dest, seed = "feral-frame-pacing-20261118"] = args.filter(
   (arg) => !arg.startsWith("--"),
 );
-const originalOnly = args.includes("--original-only");
+const idle = args.includes("--idle-gaps");
+const gaps = idle || args.includes("--gaps");
+const originalOnly = gaps || args.includes("--original-only");
 const sweep = args.includes("--sweep");
 if (originalOnly && (sweep || args.includes("--cpu")))
   throw Error("--original-only requires a plain timed fixture");
@@ -31,9 +33,7 @@ if (variant === shader) throw Error("no specialization");
 console.log(variant.slice(-420));
 const cpu = process.argv.includes("--cpu");
 const harness =
-  "const originalOnly=" + originalOnly + ", sweep=" + sweep + ", reference=" + reference + ", cpuLab=" +
-  cpu +
-  ";\n" +
+  `const originalOnly=${originalOnly}, gaps=${gaps}, idleGaps=${idle}, sweep=${sweep}, reference=${reference}, cpuLab=${cpu};\n` +
   (cpu ? ["cache.mjs", "predict.mjs", "cpu.js", "measure.js"] : ["measure.js"])
     .map((f) =>
       readFileSync(new URL(f, import.meta.url), "utf8").replace(

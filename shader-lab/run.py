@@ -121,7 +121,7 @@ with tempfile.TemporaryDirectory() as profile, http.server.HTTPServer(
     )
     threading.Thread(target=feedback, args=(proc,), daemon=True).start()
     try:
-        deadline = time.monotonic() + 80 + abs(seconds) * 8
+        deadline = time.monotonic() + 80 + abs(seconds) * 16
         while (
             not done.wait(random.uniform(0.045, 0.085))
             and time.monotonic() < deadline
