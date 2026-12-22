@@ -1,0 +1,126 @@
+<!doctype html>
+<style>
+  * {
+    margin: 0;
+  }
+  body {
+    background: #3c6397;
+  }
+</style>
+<canvas width="3840" height="2160"></canvas>
+<script>
+  (async () => {
+    const send = (data) =>
+      fetch(location.href, { method: "POST", body: JSON.stringify(data) });
+    try {
+      const c = document.querySelector("canvas"),
+        src = document.createElement("canvas");
+      const opts = { preserveDrawingBuffer: true, premultipliedAlpha: false };
+      const g = c.getContext("webgl", opts),
+        h = src.getContext("webgl", opts);
+      const p = g.createProgram();
+      for (const [type, source] of [
+        [
+          g.VERTEX_SHADER,
+          "attribute vec2 pos; varying highp vec2 uv;void main(){uv=pos*0.5+0.5;gl_Position=vec4(pos,0.,1.);}",
+        ],
+        [
+          g.FRAGMENT_SHADER,
+          "precision highp float;uniform sampler2D tex;varying highp vec2 uv;void main(){gl_FragColor=texture2D(tex,uv);}",
+        ],
+      ]) {
+        const sh = g.createShader(type);
+        g.shaderSource(sh, source);
+        g.compileShader(sh);
+        if (!g.getShaderParameter(sh, g.COMPILE_STATUS))
+          throw Error(g.getShaderInfoLog(sh));
+        g.attachShader(p, sh);
+      }
+      g.bindAttribLocation(p, 0, "pos");
+      g.linkProgram(p);
+      g.useProgram(p);
+      const v = g.createBuffer(),
+        other = g.createBuffer();
+      for (const b of [v, v, other, v]) g.bindBuffer(g.ARRAY_BUFFER, b);
+      g.deleteBuffer(other);
+      g.bindBuffer(g.ARRAY_BUFFER, other);
+      if (g.getError() !== g.INVALID_OPERATION)
+        throw Error("Deleted binding accepted");
+      g.bufferData(
+        g.ARRAY_BUFFER,
+        new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
+        g.STATIC_DRAW,
+      );
+      g.vertexAttribPointer(0, 2, g.FLOAT, false, 0, 0);
+      g.enableVertexAttribArray(0);
+      g.bindBuffer(g.ELEMENT_ARRAY_BUFFER, g.createBuffer());
+      g.bufferData(
+        g.ELEMENT_ARRAY_BUFFER,
+        new Uint16Array([0, 1, 2, 2, 1, 3]),
+        g.STATIC_DRAW,
+      );
+      function texture() {
+        const t = g.createTexture();
+        g.bindTexture(g.TEXTURE_2D, t);
+        for (const k of [g.TEXTURE_MIN_FILTER, g.TEXTURE_MAG_FILTER])
+          g.texParameteri(g.TEXTURE_2D, k, g.LINEAR);
+        for (const k of [g.TEXTURE_WRAP_S, g.TEXTURE_WRAP_T])
+          g.texParameteri(g.TEXTURE_2D, k, g.CLAMP_TO_EDGE);
+        return t;
+      }
+      const scratch = texture(),
+        original = texture(),
+        frames = [];
+      const read = () => {
+        const rgba = new Uint8Array(c.width * c.height * 4);
+        g.readPixels(0, 0, c.width, c.height, g.RGBA, g.UNSIGNED_BYTE, rgba);
+        if (
+          g.getError() ||
+          h.getError() ||
+          g.isContextLost() ||
+          h.isContextLost()
+        )
+          throw Error("GL error");
+        return rgba;
+      };
+      const upload = () =>
+        g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, src);
+      for (let i = 0; i < 8; i++) {
+        src.width = i < 4 ? 331 : 385;
+        src.height = i < 4 ? 217 : 205;
+        h.disable(h.SCISSOR_TEST);
+        h.clearColor(0.61, 0.2, 0.7, 0.53);
+        h.clear(h.COLOR_BUFFER_BIT);
+        h.enable(h.SCISSOR_TEST);
+        h.scissor(21 + 7 * i, 30, 173, 71 + i);
+        h.clearColor(i / 8, 0.9, 0.05, 0.75);
+        h.clear(h.COLOR_BUFFER_BIT);
+        g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, !!(i & 1));
+        g.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !!(i & 2));
+        g.bindTexture(g.TEXTURE_2D, original);
+        upload();
+        g.drawElements(g.TRIANGLES, 6, g.UNSIGNED_SHORT, 0);
+        const a = read();
+        g.clearColor(0, 1, 0, 1);
+        g.clear(g.COLOR_BUFFER_BIT);
+        g.bindTexture(g.TEXTURE_2D, scratch);
+        c.id = "ff-lab-sample-once";
+        upload();
+        c.id = "";
+        h.disable(h.SCISSOR_TEST);
+        h.clearColor(1, 0, 0, 1);
+        h.clear(h.COLOR_BUFFER_BIT);
+        if (g.getParameter(g.TEXTURE_BINDING_2D) !== scratch)
+          throw Error("Binding lost");
+        const b = read();
+        let diff = 0;
+        for (let j = 0; j < a.length; j++) if (a[j] !== b[j]) diff++;
+        await send({ phase: i, diff });
+        if (diff) throw Error("Scope mismatch");
+      }
+      await send({ done: true });
+    } catch (e) {
+      await send({ error: String(e) });
+    }
+  })();
+</script>

@@ -9,6 +9,7 @@ volume=${CEF_LAB_VOLUME:-ff-display-cef-work}
 work=${CEF_LAB_WORK:-/work/$CEF_COMMIT/chromium/src/out/Release_GN_x64}
 output=${CEF_LAB_OUTPUT:-"$HOME/Library/Caches/ff-display-cef/lab"}
 case "${CEF_LAB_MODE:-angle}" in
+  canvas) directory=ff_canvas_lab ;;
   angle) directory=ff_shader_lab ;;
   preserved-msaa) directory=ff_export_lab ;;
   *) echo "Unknown CEF_LAB_MODE" >&2; exit 2 ;;
