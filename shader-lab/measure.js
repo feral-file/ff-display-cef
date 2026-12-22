@@ -55,11 +55,11 @@ window.benchmark = async (t, o, n) => {
     : [0, 0.0713, 0.25, 0.371, 0.5, 0.602, 0.75, 0.956];
   const originals = [];
   for (const phase of phases) {
-    cache?.reset("base");
+    cache?.reset("base", warmCache);
     use(original);
     draw(phase);
     read(a);
-    if (originalOnly) continue;
+    if (originalOnly && !sweep) continue;
     if (sweep) {
       const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", a));
       const hash = Array.from(bytes, (v) =>
@@ -68,8 +68,10 @@ window.benchmark = async (t, o, n) => {
       originals.push({ phase, hash });
       if (reference) continue;
     }
-    for (const mode of cpuLab ? ["guard", "cpu", "neural"] : ["guard"]) {
-      cache?.reset(mode);
+    const variants =
+      soak || gaps ? ["cpu"] : cpuLab ? ["guard", "cpu", "neural"] : ["guard"];
+    for (const mode of variants) {
+      cache?.reset(mode, warmCache);
       if (mode === "neural") {
         // Warm the predictor and preserve speculative entries during readback.
         for (let lag = 8; lag > 0; lag--)
@@ -94,26 +96,76 @@ window.benchmark = async (t, o, n) => {
   }
   if (sweep) return send({ done: true, originals });
   const seconds = Number(location.search.slice(1));
-  if (gaps && seconds < 2) throw Error("Use at least two seconds per gap");
-  const sameRate = cpuLab && seconds < 0;
-  const modes = originalOnly
-    ? ["base"]
-    : sameRate
-      ? ["equalBase", "equalCPU", "equalCPU", "equalBase"]
-      : cpuLab
-        ? ["base", "guard", "cpu", "neural", "neural", "cpu", "guard", "base"]
-        : seconds < 0
-          ? [
-              "guard",
-              "base",
-              "equalBase",
-              "equalGuard",
-              "equalGuard",
-              "equalBase",
-              "base",
-              "guard",
-            ]
-          : ["base", "guard", "paced", "paced", "guard", "base"];
+  if (gaps && Math.abs(seconds) < 2)
+    throw Error("Use at least two seconds per gap");
+  const sameRate = (soak || cpuLab) && seconds < 0;
+  if (soak) {
+    // One worker per condition. Warm up continuously before the 12 Hz or
+    // uncapped window so the adaptive idle guard can observe sustained load.
+    if (!seconds) throw Error("Specify soak duration");
+    const mode = cpuLab ? "cpu" : "base";
+    cache?.reset(mode);
+    use(cpuLab ? variant : original);
+    const tick = () =>
+      new Promise((resolve) => raf(() => resolve(performance.now())));
+    const warm = await tick();
+    let now = warm;
+    while (now - warm < 8000) {
+      draw((now - warm) / 10000);
+      now = await tick();
+    }
+    const start = now;
+    const started = send({ start: mode, target: sameRate ? 12 : 0 });
+    let frames = 0;
+    while (now - start < Math.abs(seconds) * 1000) {
+      draw(((now - start) % 10000) / 10000);
+      frames++;
+      const deadline = start + frames * (1000 / 12);
+      do {
+        now = await tick();
+      } while (sameRate && now < deadline - 8);
+    }
+    if (g.getError() || g.isContextLost()) throw Error("GL error");
+    await started;
+    return send({
+      end: mode,
+      frames,
+      elapsed: now - start,
+      fps: (frames * 1000) / (now - start),
+      stats: cache?.summary(),
+      done: true,
+    });
+  }
+  const modes =
+    gaps && cpuLab
+      ? ["cpu"]
+      : originalOnly
+        ? ["base"]
+        : sameRate
+          ? ["equalBase", "equalCPU", "equalCPU", "equalBase"]
+          : cpuLab
+            ? [
+                "base",
+                "guard",
+                "cpu",
+                "neural",
+                "neural",
+                "cpu",
+                "guard",
+                "base",
+              ]
+            : seconds < 0
+              ? [
+                  "guard",
+                  "base",
+                  "equalBase",
+                  "equalGuard",
+                  "equalGuard",
+                  "equalBase",
+                  "base",
+                  "guard",
+                ]
+              : ["base", "guard", "paced", "paced", "guard", "base"];
   if (seconds)
     for (const mode of modes) {
       cache?.reset(mode === "equalCPU" ? "cpu" : mode);
@@ -129,7 +181,7 @@ window.benchmark = async (t, o, n) => {
         // Same process, shader, geometry and 4K targets. Vary only the
         // number of idle animation callbacks before each timed interval.
         const start = performance.now();
-        const pending = [send({ start: mode })];
+        const pending = [send({ start: mode, target: seconds < 0 ? 12 : 0 })];
         let frames = 0,
           now = start;
         const sequence = idleGaps
@@ -140,15 +192,20 @@ window.benchmark = async (t, o, n) => {
           for (let i = 0; i < gap; i++) now = await tick();
           const since = performance.now();
           pending.push(send({ gap, delay: since - before, frames }));
+          const first = frames;
           do {
             draw(((now - start) % 10000) / 10000);
             frames++;
-            now = await tick();
-          } while (now - since < seconds * 1000);
+            const next = since + (frames - first) * (1000 / 12);
+            do {
+              now = await tick();
+            } while (seconds < 0 && now < next - 8);
+          } while (now - since < Math.abs(seconds) * 1000);
         }
         if (g.getError() || g.isContextLost()) throw Error("GL error");
         await send({
           end: mode,
+          stats: cache?.summary(),
           frames,
           elapsed: now - start,
           fps: (frames * 1000) / (now - start),

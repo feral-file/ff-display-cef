@@ -15,7 +15,7 @@ function attachCache(gl, scene, camera) {
     buffer = gl.createBuffer();
   const m = new Float32Array(16),
     p = new Float32Array(16);
-  let current, mode, plans, predict, prior, stats;
+  let current, mode, plans, predict, prior, stats, seen;
   function key(c, d) {
     const u = c.material.uniforms;
     return plans.band(
@@ -43,7 +43,11 @@ function attachCache(gl, scene, camera) {
     const start = performance.now();
     const actual = key(current, current.material.uniforms.divider.value);
     stats.draws++;
-    if (plans.has(actual)) stats.hits++;
+    if (plans.has(actual)) {
+      stats.hits++;
+      if (seen && !seen.has(actual)) stats.reused++;
+    }
+    seen?.add(actual);
     if (prior) {
       stats.forecasts++;
       for (const method of ["hold", "linear", "network"])
@@ -67,14 +71,17 @@ function attachCache(gl, scene, camera) {
     stats.ms += performance.now() - start;
   };
   return {
-    reset(name) {
+    reset(name, retainPlans = false) {
       mode = name === "cpu" || name === "neural" ? name : null;
       predict = makePredictor();
       prior = null;
-      plans = makePlans(uv, indices);
+      if (!retainPlans || !plans) plans = makePlans(uv, indices);
+      // In a warm sweep, count first hits on keys cached before this pose.
+      seen = retainPlans ? new Set() : null;
       stats = {
         draws: 0,
         hits: 0,
+        reused: 0,
         forecasts: 0,
         hold: 0,
         linear: 0,

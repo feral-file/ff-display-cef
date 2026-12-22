@@ -5,8 +5,14 @@ from pathlib import Path
 
 import argparse
 import hashlib
+import struct
 
 parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument(
+    "--yellow-carp",
+    action="store_true",
+    help="Record throttle_status on the tested Rembrandt GPU",
+)
 parser.add_argument(
     "--capture",
     action="store_true",
@@ -26,7 +32,7 @@ parser.add_argument(
 parser.add_argument(
     "--matched",
     action="store_true",
-    help="Paired cadence (12 fps with --cpu fixture, otherwise 10 fps)",
+    help="Target 12 fps for soak, gap or CPU fixtures, otherwise 10 fps",
 )
 args = parser.parse_args()
 if args.seconds < 0:
@@ -42,6 +48,21 @@ for path, expected in [
     if (Path("/sys/class") / path).read_text().strip() != expected:
         parser.error("Check sensor mapping on this device")
 
+
+def throttle_status():
+    if not args.yellow_carp:
+        return {}
+    device = Path("/sys/class/drm/card1/device")
+    metrics = (device / "gpu_metrics").read_bytes()
+    if len(metrics) != 120 or struct.unpack_from("<HBB", metrics) != (120, 2, 1):
+        raise RuntimeError("Expected AMDGPU gpu_metrics v2.1")
+    return {"throttle": struct.unpack_from("<I", metrics, 108)[0]}
+
+
+if args.yellow_carp:
+    if Path("/sys/class/drm/card1/device/device").read_text().strip() != "0x1681":
+        parser.error("Unknown throttle mask for this GPU")
+    throttle_status()
 page = sys.stdin.buffer.read()
 route = "/" + secrets.token_hex(16) + ("/FF1.pdf" if args.pdf else "?" + str(seconds))
 lock = threading.Lock()
@@ -129,6 +150,7 @@ with tempfile.TemporaryDirectory() as profile, http.server.HTTPServer(
         ):
             emit(
                 {
+                    **throttle_status(),
                     "mhz": int(Path("/sys/class/hwmon/hwmon4/freq1_input").read_text())
                     / 1e6,
                     "ppt": int(Path("/sys/class/hwmon/hwmon4/power1_input").read_text())
@@ -162,7 +184,12 @@ with tempfile.TemporaryDirectory() as profile, http.server.HTTPServer(
             time.sleep(0.12)
             if capture() != rgb:
                 raise RuntimeError("Unstable compositor frame")
-            emit({"composite": hashlib.sha256(rgb).hexdigest()})
+            emit(
+                {
+                    "composite": hashlib.sha256(rgb).hexdigest(),
+                    "nonuniform": rgb != rgb[:3] * (3840 * 2160),
+                }
+            )
             if args.pdf:
                 # Stay aligned to RGB pixels. Searching byte strings can
                 # misidentify a run of red pixels as shifted blue.

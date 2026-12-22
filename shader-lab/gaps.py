@@ -49,7 +49,7 @@ def check_guard(log, start, end):
     check(final and covered, "Guard did not cover the entire interval")
 
 
-def analyze(rows, idle=False):
+def analyze(rows, idle=False, cpu=False, target=0):
     check(not any("error" in r for r in rows), "Browser error")
     check(sum(r.get("done") is True for r in rows) == 1, "Incomplete run")
     check(
@@ -69,7 +69,25 @@ def analyze(rows, idle=False):
         [r["gap"] for r in gaps] == expected,
         "Missing or reordered stimulus",
     )
-    (end,) = [r for r in rows if r.get("end") == "base"]
+    (start,) = [r for r in rows if "start" in r]
+    (end,) = [r for r in rows if "end" in r]
+    check(
+        start["start"] == end["end"] == ("cpu" if cpu else "base")
+        and start.get("target", 0) == target,
+        "Wrong workload or speed",
+    )
+    if cpu:
+        checks = [r for r in rows if "phase" in r]
+        check(
+            any(r.get("native") for r in rows)
+            and len(checks) == 8
+            and all(r["mode"] == "cpu" and r["diff"] == r["max"] == 0 for r in checks)
+            and end["stats"]["removed"] > 0
+            and end["stats"]["hits"] > 0,
+            "CPU or ANGLE optimization missing or mismatched",
+        )
+    else:
+        check(not any(r.get("native") for r in rows), "Unexpected shader activation")
     presented = set()
     for row in rows:
         if "present" in row:
@@ -114,10 +132,12 @@ if __name__ == "__main__":
     p.add_argument("logs", type=Path, nargs="+")
     p.add_argument("--idle-gaps", action="store_true")
     p.add_argument("--guard-log", type=Path)
+    p.add_argument("--cpu", action="store_true")
+    p.add_argument("--target", type=int, default=0, choices=(0, 12))
     args = p.parse_args()
     for log in args.logs:
         rows = [json.loads(l) for l in log.read_text().splitlines()]
-        windows = analyze(rows, args.idle_gaps)
+        windows = analyze(rows, args.idle_gaps, args.cpu, args.target)
         if args.guard_log:
             check_guard(
                 args.guard_log.read_text(),

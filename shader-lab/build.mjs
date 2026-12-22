@@ -5,13 +5,28 @@ const args = process.argv.slice(2);
 const [src, dest, seed = "feral-frame-pacing-20261118"] = args.filter(
   (arg) => !arg.startsWith("--"),
 );
+const cpu = args.includes("--cpu");
+const soak = args.includes("--soak");
+if (
+  soak &&
+  ["--idle-gaps", "--gaps", "--original-only", "--reference"].some((f) =>
+    args.includes(f),
+  )
+)
+  throw Error("Use --soak alone or with --cpu and/or --sweep");
 const idle = args.includes("--idle-gaps");
 const gaps = idle || args.includes("--gaps");
-const originalOnly = gaps || args.includes("--original-only");
+const originalOnly =
+  ((soak || gaps) && !cpu) || args.includes("--original-only");
 const sweep = args.includes("--sweep");
-if (originalOnly && (sweep || args.includes("--cpu")))
+const warmCache = args.includes("--warm-cache");
+if (warmCache && !(soak && sweep && cpu))
+  throw Error("--warm-cache requires --soak --sweep --cpu");
+if (gaps && sweep) throw Error("Gap mode requires timed input");
+if (!soak && originalOnly && (sweep || cpu))
   throw Error("--original-only requires a plain timed fixture");
-const reference = args.includes("--reference");
+const reference =
+  args.includes("--reference") || (soak && sweep && originalOnly);
 if (reference && !sweep) throw Error("--reference requires --sweep");
 const html = readFileSync(src, "utf8");
 if (
@@ -31,9 +46,8 @@ const variant = specialize(shader, {
 });
 if (variant === shader) throw Error("no specialization");
 console.log(variant.slice(-420));
-const cpu = process.argv.includes("--cpu");
 const harness =
-  `const originalOnly=${originalOnly}, gaps=${gaps}, idleGaps=${idle}, sweep=${sweep}, reference=${reference}, cpuLab=${cpu};\n` +
+  `const warmCache=${warmCache}, soak=${soak}, originalOnly=${originalOnly}, gaps=${gaps}, idleGaps=${idle}, sweep=${sweep}, reference=${reference}, cpuLab=${cpu};\n` +
   (cpu ? ["cache.mjs", "predict.mjs", "cpu.js", "measure.js"] : ["measure.js"])
     .map((f) =>
       readFileSync(new URL(f, import.meta.url), "utf8").replace(

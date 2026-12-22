@@ -175,3 +175,71 @@ python3 check-canvas.py pdf held-pdf.jsonl --stock reference-pdf.jsonl --guard-l
 ```
 
 Repeat the sweep with independent seeds. Timing alone cannot verify output. The sweep checks resolved RGBA. The p5 and PDF checks also cover a frozen compositor frame. None of these checks measure the physical panel.
+
+## Combined shader, CPU and GFXOFF soak
+
+Use the previously built **angle** lab DSO, the reviewed mesh and the original shader fixture. The canvas and preserved-msaa DSOs are separate experiments. This fixture tests the bounded-alpha shader with demand-cached CPU filtering. Neural prefetch stays off. The guard runs separately from the player, with the device-wide effects and cleanup requirements above.
+
+Generate the stock and optimized inputs on the build Mac. Repeat the two sweep commands with separate output names for every seed.
+
+```sh
+node shader-lab/build.mjs "$SOURCE" base.html "$SEED" --soak
+node shader-lab/build.mjs "$SOURCE" cpu.html "$SEED" --soak --cpu
+node shader-lab/build.mjs "$SOURCE" ref.html "$SEED" --soak --sweep
+node shader-lab/build.mjs "$SOURCE" pixels.html "$SEED" --soak --cpu --sweep
+```
+
+On the isolated bench, run the reference with normal GPU power management. Run pixels.html after starting the bounded --verify-awake helper in another terminal. Wait for its final release before validation.
+
+```sh
+LAB_DIR="$STOCK" python3 run.py 0 < ref.html > ref.jsonl
+# In another terminal, run the helper with --verify-awake --seconds 90.
+LAB_DIR="$LAB" python3 run.py 0 < pixels.html > pixels.jsonl
+python3 soak.py pixels.jsonl sweep --stock ref.jsonl --guard-log verify.guard
+```
+
+The sweep compares stock SHA-256 hashes against the original shader in the optimized engine. It compares each optimized frame directly to those original RGBA bytes, with zero tolerance. Each timed worker also renders eight diagnostic poses before warm-up. Only the optimized workers perform a direct comparison at those poses. No readbacks run in the timing interval.
+
+Run each condition in a fresh worker. Use --yellow-carp only on the tested APU with gpu_metrics v2.1. It logs the raw throttle bitmask for each sample. This example shows the uncapped arms.
+
+```sh
+LAB_DIR="$STOCK" python3 run.py --yellow-carp 180 < base.html > stock.jsonl
+LAB_DIR="$LAB" python3 run.py --yellow-carp 180 < cpu.html > cpu.jsonl
+# Start gfxoff.py in a second terminal with --seconds 202 and stdout in combined.guard.
+LAB_DIR="$LAB" python3 run.py --yellow-carp 180 < cpu.html > combined.jsonl
+# Wait for the helper to exit.
+python3 soak.py stock.jsonl stock
+python3 soak.py cpu.jsonl cpu
+python3 soak.py combined.jsonl combined --guard-log combined.guard
+```
+
+For 12 FPS, pass --matched to run.py and --target 12 to soak.py. Use separate log names and keep display refresh unchanged. Repeat the six conditions in reverse order. Each arm first renders continuously for eight seconds to warm up and give the adaptive guard time to engage. A single start notification runs asynchronously, with no inserted idle callback. Pacing uses absolute application deadlines. The reported presentation rate can fall below target. Reject comparisons at matched throughput if the measured rates diverge.
+
+The analyzer checks the CPU path and native marker, completion, guard coverage, sensor timing and agreement between application and Wayland counts. It reports ten-second intervals, the last 30 seconds and overall values. PPT and Tctl use midpoint time weighting. Report APU energy per presentation separately from power. Thermal samples count asserted core, graphics or SoC temperature flags. PROCHOT is counted separately. The fppt field counts samples with the fast power limit bit set. The sppt field counts samples with either slow power limit bit set. These flags can overlap. See the Yellow Carp SMU13 throttler status definitions in the Linux kernel source. Sampled flags cannot exclude briefer events or prove performance under different ambient conditions.
+
+### Recheck cache reuse and final composition
+
+To compare a warm cache with the same stock poses, build a second accelerated sweep with --warm-cache. This retains only the view-independent plans when switching between the original and optimized draws. The original still draws the whole mesh. On each later pose the check requires at least one key hit from a previous pose. Pass --capture to both workers to verify the final frozen frame. The runner checks two stable 4K RGB captures per worker, and the analyzer requires matching nonuniform output.
+
+```sh
+# Build Mac
+node shader-lab/build.mjs "$SOURCE" warm.html "$SEED" --soak --sweep --cpu --warm-cache
+# FF1
+LAB_DIR="$STOCK" python3 run.py --capture 0 < ref.html > cold.jsonl
+# Start the helper with --verify-awake --seconds 60 and log to hot.guard.
+LAB_DIR="$LAB" python3 run.py --capture 0 < warm.html > hot.jsonl
+# Wait for the helper to release the guard.
+python3 soak.py hot.jsonl sweep --warm-cache --stock cold.jsonl --guard-log hot.guard
+```
+
+### Stress the optimized path after idle callbacks
+
+Keep the interruptions separate from the continuous timing runs. Use the same optimized fixture with and without the adaptive guard. To repeat at 12 FPS, add --matched to run.py and --target 12 to gaps.py. Use a new log for each worker and add --guard-log to gaps.py only for a guarded worker, after release.
+
+```sh
+# Build Mac
+node shader-lab/build.mjs "$SOURCE" stress.html "$SEED" --cpu --idle-gaps
+# FF1
+LAB_DIR="$LAB" python3 run.py 2 < stress.html > stress.jsonl
+python3 gaps.py --cpu --idle-gaps stress.jsonl
+```
