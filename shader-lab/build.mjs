@@ -1,7 +1,13 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { specialize } from "./optimize.mjs";
-const [src, dest, seed = "feral-frame-pacing-20261118"] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const [src, dest, seed = "feral-frame-pacing-20261118"] = args.filter(
+  (arg) => !arg.startsWith("--"),
+);
+const sweep = args.includes("--sweep");
+const reference = args.includes("--reference");
+if (reference && !sweep) throw Error("--reference requires --sweep");
 const html = readFileSync(src, "utf8");
 if (
   createHash("sha256").update(html).digest("hex") !==
@@ -22,7 +28,7 @@ if (variant === shader) throw Error("no specialization");
 console.log(variant.slice(-420));
 const cpu = process.argv.includes("--cpu");
 const harness =
-  "const cpuLab=" +
+  "const sweep=" + sweep + ", reference=" + reference + ", cpuLab=" +
   cpu +
   ";\n" +
   (cpu ? ["cache.mjs", "predict.mjs", "cpu.js", "measure.js"] : ["measure.js"])

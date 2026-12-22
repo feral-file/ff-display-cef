@@ -50,11 +50,21 @@ window.benchmark = async (t, o, n) => {
     if (g.isContextLost() || g.getError() || buf.every((v) => v === 0))
       throw Error("bad frame");
   };
-  for (const phase of [0, 0.0713, 0.25, 0.371, 0.5, 0.602, 0.75, 0.956]) {
+  const phases = sweep
+    ? Array.from({ length: 48 }, (_, i) => (i + 0.5) / 48)
+    : [0, 0.0713, 0.25, 0.371, 0.5, 0.602, 0.75, 0.956];
+  const originals = [];
+  for (const phase of phases) {
     cache?.reset("base");
     use(original);
     draw(phase);
     read(a);
+    if (sweep) {
+      const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", a));
+      const hash = Array.from(bytes, (v) => v.toString(16).padStart(2, "0")).join("");
+      originals.push({ phase, hash });
+      if (reference) continue;
+    }
     for (const mode of cpuLab ? ["guard", "cpu", "neural"] : ["guard"]) {
       cache?.reset(mode);
       if (mode === "neural") {
@@ -79,6 +89,7 @@ window.benchmark = async (t, o, n) => {
       if (diff) throw Error("pixel mismatch");
     }
   }
+  if (sweep) return send({ done: true, originals });
   const seconds = Number(location.search.slice(1));
   const sameRate = cpuLab && seconds < 0;
   const modes = sameRate

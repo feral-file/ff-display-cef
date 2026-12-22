@@ -10,9 +10,32 @@ assert any(x.get("done") for x in data) and not any("error" in x for x in data)
 assert any(x.get("native") for x in data), "missing native activation"
 poses = [x for x in data if "phase" in x]
 cpu = any(x.get("mode") == "cpu" for x in poses)
-assert len(poses) == (24 if cpu else 8)
+sweep = [x["originals"] for x in data if "originals" in x]
+count = 48 if sweep else 8
+if sweep:
+    stock = [json.loads(line) for line in open(sys.argv[2])]
+    assert not any("error" in x or x.get("native") for x in stock)
+    assert sweep == [x["originals"] for x in stock if x.get("done")]
+    assert len(sweep) == 1 and len(sweep[0]) == count
+    assert len({x["hash"] for x in sweep[0]}) == count
+    for run in (stock, data):
+        assert any(
+            x.get("width") == 3840 and x.get("height") == 2160 and x.get("samples") == 4
+            for x in run
+        )
+    if cpu:
+        for x in poses:
+            if x["mode"] in ("cpu", "neural"):
+                assert x["stats"]["removed"] > 0
+            if x["mode"] == "neural":
+                assert x["stats"]["forecasts"] > 0
+    print("Stock RGBA hashes matched", count)
+assert len(poses) == count * (3 if cpu else 1)
 for mode in (["guard", "cpu", "neural"] if cpu else ["guard"]):
-    assert len({x["phase"] for x in poses if x.get("mode", "guard") == mode}) == 8
+    phases = {x["phase"] for x in poses if x.get("mode", "guard") == mode}
+    assert len(phases) == count
+    if sweep:
+        assert phases == {x["phase"] for x in sweep[0]}
 assert all(x["diff"] == 0 for x in poses)
 if any("start" in x or "end" in x for x in data):
     arms = ["base", "guard", "paced", "paced", "guard", "base"]

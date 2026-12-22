@@ -59,3 +59,14 @@ predict.mjs implements an online CPU network with three inputs, six tanh hidden 
 For unannotated regression checks run portfolio.mjs with the burn-in load root and an output directory. It packages Evolved and Uneasy Dream separately with fixed randomness, advances Evolved past its title and controls the p5 animation clock. Run these with zero duration against the stock and lab libraries, and compare the eight resolved RGBA hashes within each fixture. These are fallback checks, not examples of automatic acceleration.
 
 For the CPU build, `run.py --matched 40` compares the original and the CPU plus AST path at 12 FPS, five display periods on 60 Hz. The order is original, combined, combined, original. It uses the same 4K targets and absolute frame deadlines. As with the shader-only comparison, check actual presentation feedback for misses.
+
+### Dense pixel checks against stock
+
+Generate two pages per seed on the builder.
+
+```sh
+node shader-lab/build.mjs "$SOURCE" reference.html "$SEED" --sweep --reference
+node shader-lab/build.mjs "$SOURCE" sweep.html "$SEED" --sweep --cpu
+```
+
+Use run.py with duration 0 for both, first with LAB_DIR pointing at the installed CEF directory for reference.html, then the lab directory for sweep.html. Save stdout as stock.jsonl and lab.jsonl respectively. Run `python3 shader-lab/report.py lab.jsonl stock.jsonl`. The sweep checks 48 evenly spaced poses offset by half a step. It requires 48 distinct SHA-256 hashes of stock RGBA readbacks matching the unmodified shader in the lab engine. Each lab variant is then checked directly against those original bytes at each pose. This isolates any change introduced by relinking CEF from the effect of the individual optimizations.
