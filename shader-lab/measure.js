@@ -59,6 +59,7 @@ window.benchmark = async (t, o, n) => {
     use(original);
     draw(phase);
     read(a);
+    if (originalOnly) continue;
     if (sweep) {
       const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", a));
       const hash = Array.from(bytes, (v) => v.toString(16).padStart(2, "0")).join("");
@@ -92,7 +93,7 @@ window.benchmark = async (t, o, n) => {
   if (sweep) return send({ done: true, originals });
   const seconds = Number(location.search.slice(1));
   const sameRate = cpuLab && seconds < 0;
-  const modes = sameRate
+  const modes = originalOnly ? ["base"] : sameRate
     ? ["equalBase", "equalCPU", "equalCPU", "equalBase"]
     : cpuLab
       ? ["base", "guard", "cpu", "neural", "neural", "cpu", "guard", "base"]

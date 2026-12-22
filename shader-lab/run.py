@@ -4,8 +4,22 @@ import http.server, sys, os, subprocess as sp, tempfile, time, json, secrets, th
 from pathlib import Path
 
 import argparse
+import hashlib
 
 parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument(
+    "--capture",
+    action="store_true",
+    help="Hash a frozen compositor frame after the final sample",
+)
+parser.add_argument(
+    "--quad",
+    action="store_true",
+    help="Enable one-shot canvas sampling on trusted fixtures only",
+)
+parser.add_argument(
+    "--pdf", action="store_true", help="Serve the PDF fixture and check rendered colors"
+)
 parser.add_argument(
     "seconds", type=int, help="Seconds per arm, 0 for pixel checks only"
 )
@@ -29,7 +43,7 @@ for path, expected in [
         parser.error("Check sensor mapping on this device")
 
 page = sys.stdin.buffer.read()
-route = "/" + secrets.token_hex(16) + "?" + str(seconds)
+route = "/" + secrets.token_hex(16) + ("/FF1.pdf" if args.pdf else "?" + str(seconds))
 lock = threading.Lock()
 done = threading.Event()
 
@@ -47,7 +61,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path != route:
             return self.send_error(404)
         self.send_response(200)
-        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Type", "application/pdf" if args.pdf else "text/html")
         self.send_header("Content-Length", str(len(page)))
         self.end_headers()
         self.wfile.write(page)
@@ -77,6 +91,11 @@ with tempfile.TemporaryDirectory() as profile, http.server.HTTPServer(
                 emit({"native": True})
             elif "FF_EXPORT_MSAA:" in line:
                 emit({"preserved_msaa": True})
+            elif any(
+                token in line
+                for token in ("FF_QUAD_", "FF_BIND_CACHE:", "FF_CEF_AUTO_PREDICATE:")
+            ):
+                emit({"marker": line.strip()})
             elif "ERROR:" in line and not done.is_set():
                 print(line[:240], file=sys.stderr)
 
@@ -87,8 +106,12 @@ with tempfile.TemporaryDirectory() as profile, http.server.HTTPServer(
         AMD_DEBUG="nodcc",
         WAYLAND_DEBUG="client",
     )
+    env.pop("FF_LAB_QUAD", None)
+    if args.quad:
+        env["FF_LAB_QUAD"] = "1"
     proc = sp.Popen(
         "/usr/lib/feral-display/feral-display --cef --ozone-platform=wayland --kiosk --no-first-run --disable-background-networking --use-angle=vulkan --disable-vulkan-surface --enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan".split()
+        + (["--disable-extensions"] if args.pdf else [])
         + ["--user-data-dir=" + profile, "--ffos-start-url=" + url],
         env=env,
         stderr=sp.PIPE,
@@ -117,6 +140,39 @@ with tempfile.TemporaryDirectory() as profile, http.server.HTTPServer(
                     ),
                 }
             )
+            if args.pdf and time.monotonic() > deadline - 74:
+                break
+        if args.capture or args.pdf:
+            time.sleep(0.4)
+
+            def capture():
+                image = sp.check_output(
+                    ["grim", "-t", "ppm", "-"],
+                    env=dict(os.environ, WAYLAND_DISPLAY="wayland-0"),
+                    timeout=8,
+                )
+                magic, dims, depth, rgb = image.split(b"\n", 3)
+                if (magic, dims, depth) != (b"P6", b"3840 2160", b"255") or len(
+                    rgb
+                ) != 3840 * 2160 * 3:
+                    raise RuntimeError("Unexpected compositor capture format")
+                return rgb
+
+            rgb = capture()
+            time.sleep(0.12)
+            if capture() != rgb:
+                raise RuntimeError("Unstable compositor frame")
+            emit({"composite": hashlib.sha256(rgb).hexdigest()})
+            if args.pdf:
+                # Stay aligned to RGB pixels. Searching byte strings can
+                # misidentify a run of red pixels as shifted blue.
+                red = sum(
+                    rgb[i : i + 3] == bytes((255, 0, 0)) for i in range(0, len(rgb), 51)
+                )
+                blue = sum(
+                    rgb[i : i + 3] == bytes((0, 0, 255)) for i in range(0, len(rgb), 51)
+                )
+                emit({"red": red, "blue": blue, "done": min(red, blue) > 100})
     finally:
         done.set()
         proc.terminate()

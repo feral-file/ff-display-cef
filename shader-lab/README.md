@@ -79,3 +79,54 @@ A preserved WebGL canvas normally keeps its resolved color buffer and copies it 
 
 1. Run `run.py 0` twice with preserve.html on stdin, using stock and experimental LAB_DIR respectively. It compares every channel before and after two animation callbacks on eight partial updates. Run `python3 compare.py --preserved-msaa stock.jsonl lab.jsonl`. It checks activation, a zero byte difference and eight distinct matching 4K hashes.
 2. Use `node portfolio.mjs "$ROOT" "$OUT" --time-p5` on the builder. Repeat the same procedure with uneasy.html. The seeded p5 test measures 600 draw intervals after frame 90 and reads back frames 690–697 separately. Alternate library order. Compare distinct Wayland presentation timestamps and hwmon samples within the start/end events. A capped 60 Hz work should be judged on power at matched cadence.
+
+## Canvas experiments and visual checks
+
+Set the builder variables described above, then run `CEF_LAB_MODE=canvas scripts/build-shader-lab` on the build Mac. This stages three translation units and relinks a separate DSO. It leaves the release configuration, PDF support, and the older angle and preserved-msaa experiments alone. Use only in a private worker with trusted fixtures.
+
+- ANGLE simplifies two same-direction highp comparisons on the same scalar in ESSL 100 fragment conditions. It retains an original comparison. Both bounds must be the same highp symbol or small exactly representable constants. No artwork name, shader annotation or alpha discard is involved.
+- Blink skips redundant WebGL1 ARRAY_BUFFER binds after validation. The optional JS fixture also caches a subset of vertexAttribPointer layouts on the default VAO. It assumes valid calls and no context restoration. It never reuses pixels, uniforms or draw results.
+- Only `run.py --quad` should set FF_LAB_QUAD. Any value enables a lab command on a specially marked canvas. A fixture pairs one upload with one six-index draw using a disposable unit-zero texture, linear sampling and clamp-to-edge. A compatible producer image can be read within its access fence. A flip or alpha conversion keeps the GPU copy. This command changes WebGL semantics and requires one consumer, stable sampler and draw state, and no intervening mutation. Never enable it for general content. A marker records command submission, not successful completion. Check output and GL errors.
+- The final composition experiment lives in the player. See [opaque-pass.md](opaque-pass.md) for the separate build and its coverage counter.
+
+Generate test pages from the repository root on the builder.
+
+```sh
+mkdir -p cases timed
+node shader-lab/auto-smoke.mjs cases/positive.html
+node shader-lab/auto-smoke.mjs cases/negative.html negative
+node shader-lab/portfolio.mjs "$LOAD_ROOT" timed --time-p5
+node shader-lab/canvas-fixture.mjs timed/uneasy.html cases
+python3 shader-lab/pdf-fixture.py > cases/FF1.pdf
+node shader-lab/build.mjs "$SOURCE" cases/reference.html "$SEED" --sweep --reference
+node shader-lab/build.mjs "$SOURCE" cases/timing.html "$SEED" --original-only
+```
+
+On the isolated 4K bench, use the matching resources and verify the library digests separately. Run from the directory containing run.py, scope.html, check-canvas.py and cases. STOCK points to the installed runtime and LAB to the private canvas runtime. Capture requires grim and a stationary pointer.
+
+```sh
+set -e
+for mode in positive negative; do
+  LAB_DIR="$LAB" python3 run.py 0 < "cases/$mode.html" > "$mode.jsonl"
+  python3 check-canvas.py "$mode" "$mode.jsonl"
+done
+LAB_DIR="$LAB" python3 run.py 0 --quad < scope.html > scope.jsonl
+python3 check-canvas.py scope scope.jsonl
+LAB_DIR="$STOCK" python3 run.py 0 --capture < cases/p5-normal.html > stock.jsonl
+for mode in normal cache share share-cache; do
+  flag=
+  case "$mode" in share*) flag=--quad ;; esac
+  LAB_DIR="$LAB" python3 run.py 0 --capture $flag < "cases/p5-$mode.html" > "$mode.jsonl"
+  python3 check-canvas.py "$mode" "$mode.jsonl" --stock stock.jsonl
+done
+LAB_DIR="$STOCK" python3 run.py 0 --pdf < cases/FF1.pdf > stock-pdf.jsonl
+LAB_DIR="$LAB" python3 run.py 0 --pdf < cases/FF1.pdf > pdf.jsonl
+python3 check-canvas.py pdf pdf.jsonl --stock stock-pdf.jsonl
+LAB_DIR="$STOCK" python3 run.py 0 < cases/reference.html > stock-sweep.jsonl
+LAB_DIR="$LAB" python3 run.py 0 < cases/reference.html > sweep.jsonl
+python3 check-canvas.py sweep sweep.jsonl --stock stock-sweep.jsonl
+```
+
+For original-shader timing, run `LAB_DIR="$LAB" python3 run.py 20 < cases/timing.html > timing.jsonl` and `python3 report.py timing.jsonl --original-only`. Alternate stock, lab, lab, stock with separate logs. Keep readbacks outside timing. A missing optimization marker means the run cannot establish that optimization's benefit.
+
+The p5 check compares eight resolved RGBA frames and one stable compositor RGB image with stock. This fixture requires a Y conversion. Forcing the opposite orientation and compensating with shader arithmetic changed every sampled frame, so leave the copy in place. Only scope.html must exercise both direct and converted draws. The PDF check compares a stable page render with colored shapes and text. These checks cover sampled output only. They cannot certify every artwork, document, frame or physical panel.
