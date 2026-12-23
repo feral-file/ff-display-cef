@@ -272,3 +272,43 @@ finite values, coordinate errors within 0.0001 per component, and
 gradient normalization and arithmetic errors within the padding above.
 It does not certify every floating-point evaluation, producer contract,
 rasterization or blend state. Keep it disabled for unreviewed shaders.
+
+## Bounded GPU clock experiment
+
+Only for an isolated FF1 lab session on card1 (Rembrandt 1002:1681) with
+a stock 200–2200 MHz graphics range and automatic power management. This
+changes the device-wide performance profile. Never install it as a service
+or use it with a custom clock profile or another tuning tool. There are
+no voltage, thermal protection, display mode or memory clock changes.
+
+In a separate terminal, review the script and run the following for
+a 60-second timing window with room for startup and teardown. Keep the
+browser unprivileged. Start the GFXOFF helper separately as above, and
+keep the same guard setting for the control run.
+
+```sh
+sudo -n python3 -I -u - --seconds 100 --mhz 1800 < clock_limit.py > clock.log
+```
+
+Pass --clock-log clock.log to soak.py after the helper exits. Its log
+must bracket the entire worker capture on the same monotonic clock. With
+--yellow-carp the worker also logs the hottest spd5118 DIMM if present.
+The analyzer reports mean and peak DIMM readings separately from Tctl.
+The six_or_more_pct field counts the percentage of presentation gaps
+that round to at least six refreshes on this 60 Hz bench. The fraction
+can change significantly while the average stays at 12 FPS. Check
+the measured MHz, application and presentation rates, frame intervals,
+PPT, Tctl and DIMM temperature. Compare with automatic operation using
+the same workload and target. Repeat pixel and compositor comparisons at
+the chosen ceiling. A ceiling that misses deadlines is a failed test even
+if it saves power. Acquiring manual mode can itself affect clock policy.
+
+The helper rejects unknown clock tables and modes. It attempts a reset on
+exit, including TERM, INT and HUP, then checks automatic mode and both
+limits. Hard termination or a driver error can prevent recovery. With
+the bench idle, confirm the stock state independently after each trial.
+
+```sh
+cat /sys/class/drm/card1/device/power_dpm_force_performance_level
+tr -d '\000' < /sys/class/drm/card1/device/pp_od_clk_voltage
+```

@@ -78,6 +78,20 @@ def sweep(rows, stock, guard, warm_cache=False):
     return result
 
 
+def fixed_ceiling(log, start, end):
+    """Require one verified acquisition and a later return to the stock range."""
+    initial, final = (line.split() for line in log.splitlines())
+    mhz = int(initial[-1])
+    check(
+        initial[1:] == ["manual", "200", str(mhz)]
+        and mhz in range(1750, 2150, 50)
+        and final[1:] == ["auto", "200", "2200"]
+        and 0 <= float(initial[0]) <= start < end <= float(final[0]) < float("inf"),
+        "Invalid clock coverage or restoration",
+    )
+    return mhz
+
+
 def timestamps(rows):
     stamps = set()
     for r in rows:
@@ -106,6 +120,10 @@ def metrics(rows, stamps, a, b):
     def mean(k):
         return sum(w * r[k] for w, r in zip(weights, sensors)) / (b - a)
 
+    memory = {}
+    if any("dimm" in r for r in sensors):
+        check(all("dimm" in r for r in sensors), "Incomplete DIMM readings")
+        memory = dict(dimm=mean("dimm"), dimm_peak=max(r["dimm"] for r in sensors))
     watts = mean("ppt")
     return dict(
         fps=fps,
@@ -117,6 +135,8 @@ def metrics(rows, stamps, a, b):
         mhz=mean("mhz"),
         p95_ms=st.quantiles(dt, n=100)[94],
         worst_ms=max(dt),
+        # This bench runs at 60 Hz. Allow for timestamp rounding near 100 ms.
+        six_or_more_pct=100 * sum(x >= 5500 / 60 for x in dt) / len(dt),
         samples=len(sensors),
         presents=len(pts),
         # Yellow Carp SMU13 bit positions, valid only on this tested APU.
@@ -124,6 +144,7 @@ def metrics(rows, stamps, a, b):
         sppt=sum(bool(r["throttle"] & 0x0C) for r in sensors),
         thermal=sum(bool(r["throttle"] & 0x70) for r in sensors),
         prochot=sum(bool(r["throttle"] & 0x600) for r in sensors),
+        **memory,
     )
 
 
@@ -187,6 +208,7 @@ if __name__ == "__main__":
     p.add_argument("--target", type=int, choices=(0, 12), default=0)
     p.add_argument("--stock", type=Path)
     p.add_argument("--guard-log", type=Path)
+    p.add_argument("--clock-log", type=Path)
     p.add_argument("--warm-cache", action="store_true")
     args = p.parse_args()
     if args.warm_cache and args.mode != "sweep":
@@ -199,4 +221,9 @@ if __name__ == "__main__":
         result = sweep(rows, load(args.stock), guard, args.warm_cache)
     else:
         result = timing(rows, args.mode, args.target, args.seconds, guard)
+    if args.clock_log:
+        samples = [r["time"] for r in rows]
+        result["ceiling_mhz"] = fixed_ceiling(
+            args.clock_log.read_text(), min(samples), max(samples)
+        )
     print(json.dumps(result, allow_nan=False))

@@ -1,6 +1,6 @@
 import unittest
 from gaps import analyze
-from soak import metrics, sweep, timing, timestamps
+from soak import fixed_ceiling, metrics, sweep, timing, timestamps
 
 
 def playback():
@@ -34,6 +34,15 @@ class SoakTests(unittest.TestCase):
         self.assertEqual(result["thermal"], 0)
         self.assertEqual(len(result["bins"]), 3)
 
+    def test_six_refresh_intervals_at_constant_mean_fps(self):
+        rows = playback()
+        pts = timestamps(rows)
+        self.assertEqual(metrics(rows, pts, 0, 30)["six_or_more_pct"], 0)
+        pts[1] += 1 / 60
+        result = metrics(rows, pts, 0, 30)
+        self.assertAlmostEqual(result["fps"], 12)
+        self.assertAlmostEqual(result["six_or_more_pct"], 100 / 359)
+
     def test_distinguish_thermal_flags_from_power_flags(self):
         rows = playback()
         for i, mask in enumerate([2, 8, 16, 32, 64, 128, 512, 1024, 4096], 1):
@@ -41,6 +50,32 @@ class SoakTests(unittest.TestCase):
         out = metrics(rows, timestamps(rows), 0, 30)
         self.assertEqual((out["thermal"], out["prochot"]), (3, 2))
         self.assertEqual((out["fppt"], out["sppt"]), (292, 1))
+
+    def test_clock_coverage(self):
+        log = "1 manual 200 1800\n31 auto 200 2200"
+        self.assertEqual(fixed_ceiling(log, 2, 30), 1800)
+        for bad in (
+            log.replace("1800", "2200"),
+            log.replace("2200", "1800"),
+            log.replace("auto", "manual"),
+            log.replace("31", "29"),
+            log.replace("31", "inf"),
+            log.splitlines()[0],
+        ):
+            with self.assertRaises(ValueError):
+                fixed_ceiling(bad, 2, 30)
+
+    def test_optional_dimm(self):
+        rows = playback()
+        for r in rows:
+            if "ppt" in r:
+                r["dimm"] = 61
+        result = metrics(rows, timestamps(rows), 0, 30)
+        self.assertAlmostEqual(result["dimm"], 61)
+        self.assertEqual(result["dimm_peak"], 61)
+        del rows[2]["dimm"]
+        with self.assertRaises(ValueError):
+            metrics(rows, timestamps(rows), 0, 30)
 
     def test_incomplete_or_mislabeled_timing(self):
         rows = playback()

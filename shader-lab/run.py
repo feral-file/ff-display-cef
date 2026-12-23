@@ -49,6 +49,17 @@ for path, expected in [
         parser.error("Check sensor mapping on this device")
 
 
+def dimm_sensor():
+    sensors = []
+    for path in Path("/sys/class/hwmon").glob("hwmon*"):
+        if (path / "name").read_text().strip() == "spd5118":
+            sensors.append(path / "temp1_input")
+    return sensors
+
+
+memory_sensors = dimm_sensor() if args.yellow_carp else []
+
+
 def throttle_status():
     if not args.yellow_carp:
         return {}
@@ -56,7 +67,10 @@ def throttle_status():
     metrics = (device / "gpu_metrics").read_bytes()
     if len(metrics) != 120 or struct.unpack_from("<HBB", metrics) != (120, 2, 1):
         raise RuntimeError("Expected AMDGPU gpu_metrics v2.1")
-    return {"throttle": struct.unpack_from("<I", metrics, 108)[0]}
+    row = {"throttle": struct.unpack_from("<I", metrics, 108)[0]}
+    if memory_sensors:
+        row["dimm"] = max(int(path.read_text()) for path in memory_sensors) / 1000
+    return row
 
 
 if args.yellow_carp:
