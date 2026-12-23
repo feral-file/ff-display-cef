@@ -56,3 +56,40 @@ class TestClock(TestCase):
             self.fail()
         self.clock.commit.assert_called_with("r")
         self.assertEqual(self.clock.mode.read_text().strip(), "auto")
+
+
+class DemandTests(TestCase):
+    def test_demand(self):
+        from clock_limit import follow
+        from contextlib import contextmanager
+        from unittest.mock import patch, MagicMock
+
+        for busy, end, expected in [
+            (99, b"", []), (75, b"", [1800, "auto"]),
+            (75, b"0", [1800, "auto"]), (75, b"x", [1800, "auto"]),
+            (75, None, [1800, "auto"]),
+        ]:
+            events = []
+            @contextmanager
+            def lease(mhz):
+                events.append(mhz)
+                try:
+                    yield
+                finally:
+                    events.append("auto")
+
+            clock = Mock()
+            clock.limited = lease
+            sensor = Mock()
+            sensor.read_text.return_value = str(busy)
+            clock.device = MagicMock()
+            clock.device.__truediv__.return_value = sensor
+            t = [0.]
+            def wait(*_):
+                t[0] += 0.08
+                return ([1] if t[0] < 1.6 or end is not None else [], [], [])
+            with patch("clock_limit.select.select", wait), patch(
+                "clock_limit.time.monotonic", lambda: t[0]
+            ), patch("clock_limit.os.read", lambda *_: b"1" if t[0] < 1.6 else end):
+                follow(clock, 1800, 0, 3, lambda: False)
+            self.assertEqual(events, expected)

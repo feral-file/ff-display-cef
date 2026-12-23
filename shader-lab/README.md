@@ -342,3 +342,18 @@ Changing submission timing may change buffer reuse, browser feedback,
 animation timestamps and input latency. A promising trace still needs an
 isolated native test with render-ready timestamps, unchanged animation
 timing and full output comparisons. No live scheduling changes are made.
+
+### Native demand mode
+
+For the opt-in feral-display launcher, --follow reads a private stream on
+standard input. The native host sends one ASCII 1 for each eligible swap
+or 0 on cancellation. Only a local operator chooses the integer MHz and
+runtime limits. The helper never parses paths or commands from the host.
+It requires at least a second of activity and mean GPU utilization below
+90% before limiting the clock. It releases on loss of demand, 300 ms of
+silence, saturation (97% mean), malformed input, EOF or helper timeout.
+After release it waits ten seconds before sampling for another attempt.
+
+This is a bounded device-wide lab experiment. Use the same restoration
+checks as for fixed ceilings. The operator must provision the reviewed
+helper separately. Do not grant the player elevated privileges.
