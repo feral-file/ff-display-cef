@@ -312,3 +312,33 @@ the bench idle, confirm the stock state independently after each trial.
 cat /sys/class/drm/card1/device/power_dpm_force_performance_level
 tr -d '\000' < /sys/class/drm/card1/device/pp_od_clk_voltage
 ```
+
+## Can one queued frame absorb the observed jitter?
+
+Use a separate native player launch with `--diagnostic-presentation-timing`
+and a fixed-refresh display. Pick a steady window in advance. Record its
+start in nanoseconds on the FF1 monotonic clock, then close the player
+normally to flush its metrics. Use the application's actual target rate.
+
+```sh
+python3 replay.py player.json --start-ns "$START_NS" --seconds 30 --fps 12
+```
+
+The model treats each observed change of frame serial as one delivery
+opportunity. At 60 Hz and 12 FPS it assigns each successive frame a slot
+five refreshes later. It tries zero, one and two refreshes of initial
+delay. A negative wait means the frame arrived late. A wait longer than
+one period means another frame is still queued. Either fails the trial.
+The model never invents, skips or reorders an observed frame.
+
+All times in the output are in refresh periods. Drift is the difference
+between the last observed slot and the original schedule. Failed restarts
+count how many starting frames with at least ten seconds remaining would
+encounter any late frame or overflow before the trace ends. These are
+overlapping suffixes of one trace, not independent runs.
+
+This offline screen cannot see frames coalesced before presentation.
+Changing submission timing may change buffer reuse, browser feedback,
+animation timestamps and input latency. A promising trace still needs an
+isolated native test with render-ready timestamps, unchanged animation
+timing and full output comparisons. No live scheduling changes are made.
