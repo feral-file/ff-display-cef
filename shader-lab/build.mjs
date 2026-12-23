@@ -38,16 +38,19 @@ if (
 const shader = JSON.parse(
   html.split("fragmentShader:r([").at(-1).split("])});return c.push")[0],
 );
+// test_kernel_bounds.py checks the shared-displacement envelope. Keep the
+// looser independent-corner bound as the default control.
+const noiseBound = args.includes("--joint-bound") ? 2 : 4;
 const variant = specialize(shader, {
   pure: true,
   highp: true,
   zeroAlphaIsNoOp: true,
-  functions: { snoise: { maxAbs: 4, minInput: 1 / 128, input: "d" } },
+  functions: { snoise: { maxAbs: noiseBound, minInput: 1 / 128, input: "d" } },
 });
 if (variant === shader) throw Error("no specialization");
 console.log(variant.slice(-420));
 const harness =
-  `const warmCache=${warmCache}, soak=${soak}, originalOnly=${originalOnly}, gaps=${gaps}, idleGaps=${idle}, sweep=${sweep}, reference=${reference}, cpuLab=${cpu};\n` +
+  `const noiseBound=${noiseBound}, warmCache=${warmCache}, soak=${soak}, originalOnly=${originalOnly}, gaps=${gaps}, idleGaps=${idle}, sweep=${sweep}, reference=${reference}, cpuLab=${cpu};\n` +
   (cpu ? ["cache.mjs", "predict.mjs", "cpu.js", "measure.js"] : ["measure.js"])
     .map((f) =>
       readFileSync(new URL(f, import.meta.url), "utf8").replace(

@@ -34,7 +34,7 @@ window.benchmark = async (t, o, n) => {
       child.material.needsUpdate = true;
     }
   };
-  const cache = cpuLab ? attachCache(g, o, n) : null;
+  const cache = cpuLab ? attachCache(g, o, n, noiseBound) : null;
   const draw = (phase) => {
     const r = 2 * phase * Math.PI;
     o.rotation.y = r;

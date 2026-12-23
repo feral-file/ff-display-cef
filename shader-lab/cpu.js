@@ -1,5 +1,5 @@
 // Fixture adapter. The buffer belongs only to this frozen benchmark mesh.
-function attachCache(gl, scene, camera) {
+function attachCache(gl, scene, camera, noiseBound) {
   const mesh = scene.children[0].geometry;
   if (!scene.children.every((c) => c.geometry === mesh))
     throw Error("expected immutable shared mesh");
@@ -22,7 +22,7 @@ function attachCache(gl, scene, camera) {
       Math.fround(u.power.value),
       Math.fround(u.vv.value),
       Math.fround(d),
-      4,
+      noiseBound,
       1 / 128,
     );
   }

@@ -243,3 +243,32 @@ node shader-lab/build.mjs "$SOURCE" stress.html "$SEED" --cpu --idle-gaps
 LAB_DIR="$LAB" python3 run.py 2 < stress.html > stress.jsonl
 python3 gaps.py --cpu --idle-gaps stress.jsonl
 ```
+
+## Joint noise bound (opt-in)
+
+Pass `--joint-bound` to build.mjs on the optimized side of a soak or sweep.
+Use the same flags without it as the control. This changes only the bound
+supplied by the fixture adapter. The typed ANGLE pass and CPU candidate
+filter share the same value. Neither path identifies artwork by name.
+Use the stock sweep as the independent reference, including --warm-cache
+and stable --capture checks for all seeds.
+
+The reviewed four-corner simplex kernel evaluates a weighted gradient dot
+product at each corner. If r is the distance to one corner, the padded
+envelope here is 42.1 r max(0, 0.60001 − r²)⁴. Summing independent peaks
+is pessimistic. Moving towards one peak changes the distances to the other
+corners. The four displacement vectors share a single origin.
+
+test_kernel_bounds.py enumerates all eight corner orderings, including
+ties, and covers the common origin by recursive subdivision. Within each
+box, each squared radius lies in an interval. The radial term peaks at
+0.60001 / 9 in squared-radius coordinates. Clamping that value to the
+interval bounds the term. Rational arithmetic and an upward-rounded
+square root put the sum below 1.9 in every box. The fixture supplies 2
+instead of 4, leaving extra margin. It retains the 1/128 lower cutoff.
+
+This proves a geometric envelope conditional on the assumed kernel,
+finite values, coordinate errors within 0.0001 per component, and
+gradient normalization and arithmetic errors within the padding above.
+It does not certify every floating-point evaluation, producer contract,
+rasterization or blend state. Keep it disabled for unreviewed shaders.
