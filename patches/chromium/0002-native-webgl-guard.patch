@@ -1,0 +1,1100 @@
+diff --git a/third_party/blink/renderer/modules/webgl/BUILD.gn b/third_party/blink/renderer/modules/webgl/BUILD.gn
+--- a/third_party/blink/renderer/modules/webgl/BUILD.gn
++++ b/third_party/blink/renderer/modules/webgl/BUILD.gn
+@@ -47,6 +47,8 @@
+     "ext_texture_mirror_clamp_to_edge.h",
+     "ext_texture_norm_16.cc",
+     "ext_texture_norm_16.h",
++    "ff1_bounds.h",
++    "ff1_guard.h",
+     "gl_string_query.h",
+     "khr_parallel_shader_compile.cc",
+     "khr_parallel_shader_compile.h",
+@@ -200,6 +202,7 @@
+     "//gpu/command_buffer/client:gles2_interface",
+     "//third_party/blink/renderer/modules/webcodecs",
+     "//third_party/blink/renderer/modules/xr",
++    "//third_party/re2",
+     "//ui/gl",
+   ]
+   if (use_static_angle) {
+diff --git a/third_party/blink/renderer/modules/webgl/ff1_bounds.h b/third_party/blink/renderer/modules/webgl/ff1_bounds.h
+new file mode 100644
+--- /dev/null
++++ b/third_party/blink/renderer/modules/webgl/ff1_bounds.h
+@@ -0,0 +1,365 @@
++// Copyright 2026 Feral File. Distributed under MPL-2.0.
++#ifndef THIRD_PARTY_BLINK_RENDERER_MODULES_WEBGL_FF1_BOUNDS_H_
++#define THIRD_PARTY_BLINK_RENDERER_MODULES_WEBGL_FF1_BOUNDS_H_
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <cstdint>
++#include <cstring>
++#include <map>
++#include <string>
++#include <vector>
++#include "third_party/re2/src/re2/re2.h"
++#include "third_party/re2/src/re2/stringpiece.h"
++namespace blink::ff1 {
++using std::string;
++using Matrix = std::array<float, 16>;
++constexpr double kBound = 2.2, kMin = 1. / 1024;
++/*
++Copyright (C) 2011 Ashima Arts. All rights reserved.
++
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of this software and associated documentation files (the "Software"), to deal
++in the Software without restriction, including without limitation the rights
++to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++copies of the Software, and to permit persons to whom the Software is
++furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all
++copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++SOFTWARE.
++*/
++constexpr char kSimplex[] = R"FF1(
++// Description : Array and textureless GLSL 2D/3D/4D simplex
++//               noise functions.
++//      Author : Ian McEwan, Ashima Arts.
++//  Maintainer : ijm
++//     Lastmod : 20110822 (ijm)
++//     License : Copyright (C) 2011 Ashima Arts. All rights reserved.
++//               Distributed under the MIT License. See LICENSE file.
++//               https://github.com/ashima/webgl-noise
++//
++
++vec3 mod289(vec3 x) {
++  return x - floor(x * (1.0 / 289.0)) * 289.0;
++}
++
++vec4 mod289(vec4 x) {
++  return x - floor(x * (1.0 / 289.0)) * 289.0;
++}
++
++vec4 permute(vec4 x) {
++     return mod289(((x*34.0)+1.0)*x);
++}
++
++vec4 taylorInvSqrt(vec4 r)
++{
++  return 1.79284291400159 - 0.85373472095314 * r;
++}
++
++float snoise(vec3 v)
++  {
++  const vec2  C = vec2(1.0/6.0, 1.0/3.0) ;
++  const vec4  D = vec4(0.0, 0.5, 1.0, 2.0);
++
++// First corner
++  vec3 i  = floor(v + dot(v, C.yyy) );
++  vec3 x0 =   v - i + dot(i, C.xxx) ;
++
++// Other corners
++  vec3 g = step(x0.yzx, x0.xyz);
++  vec3 l = 1.0 - g;
++  vec3 i1 = min( g.xyz, l.zxy );
++  vec3 i2 = max( g.xyz, l.zxy );
++
++  //   x0 = x0 - 0.0 + 0.0 * C.xxx;
++  //   x1 = x0 - i1  + 1.0 * C.xxx;
++  //   x2 = x0 - i2  + 2.0 * C.xxx;
++  //   x3 = x0 - 1.0 + 3.0 * C.xxx;
++  vec3 x1 = x0 - i1 + C.xxx;
++  vec3 x2 = x0 - i2 + C.yyy; // 2.0*C.x = 1/3 = C.y
++  vec3 x3 = x0 - D.yyy;      // -1.0+3.0*C.x = -0.5 = -D.y
++
++// Permutations
++  i = mod289(i);
++  vec4 p = permute( permute( permute(
++             i.z + vec4(0.0, i1.z, i2.z, 1.0 ))
++           + i.y + vec4(0.0, i1.y, i2.y, 1.0 ))
++           + i.x + vec4(0.0, i1.x, i2.x, 1.0 ));
++
++// Gradients: 7x7 points over a square, mapped onto an octahedron.
++// The ring size 17*17 = 289 is close to a multiple of 49 (49*6 = 294)
++  float n_ = 0.142857142857; // 1.0/7.0
++  vec3  ns = n_ * D.wyz - D.xzx;
++
++  vec4 j = p - 49.0 * floor(p * ns.z * ns.z);  //  mod(p,7*7)
++
++  vec4 x_ = floor(j * ns.z);
++  vec4 y_ = floor(j - 7.0 * x_ );    // mod(j,N)
++
++  vec4 x = x_ *ns.x + ns.yyyy;
++  vec4 y = y_ *ns.x + ns.yyyy;
++  vec4 h = 1.0 - abs(x) - abs(y);
++
++  vec4 b0 = vec4( x.xy, y.xy );
++  vec4 b1 = vec4( x.zw, y.zw );
++
++  //vec4 s0 = vec4(lessThan(b0,0.0))*2.0 - 1.0;
++  //vec4 s1 = vec4(lessThan(b1,0.0))*2.0 - 1.0;
++  vec4 s0 = floor(b0)*2.0 + 1.0;
++  vec4 s1 = floor(b1)*2.0 + 1.0;
++  vec4 sh = -step(h, vec4(0.0));
++
++  vec4 a0 = b0.xzyw + s0.xzyw*sh.xxyy ;
++  vec4 a1 = b1.xzyw + s1.xzyw*sh.zzww ;
++
++  vec3 p0 = vec3(a0.xy,h.x);
++  vec3 p1 = vec3(a0.zw,h.y);
++  vec3 p2 = vec3(a1.xy,h.z);
++  vec3 p3 = vec3(a1.zw,h.w);
++
++//Normalise gradients
++  vec4 norm = taylorInvSqrt(vec4(dot(p0,p0), dot(p1,p1), dot(p2, p2), dot(p3,p3)));
++  p0 *= norm.x;
++  p1 *= norm.y;
++  p2 *= norm.z;
++  p3 *= norm.w;
++
++// Mix final noise value
++  vec4 m = max(0.6 - vec4(dot(x0,x0), dot(x1,x1), dot(x2,x2), dot(x3,x3)), 0.0);
++  m = m * m;
++  return 42.0 * dot( m*m, vec4( dot(p0,x0), dot(p1,x1),
++                                dot(p2,x2), dot(p3,x3) ) );
++  }
++)FF1";
++
++inline string Clean(string s) {
++  RE2::GlobalReplace(&s, R"(/\*([^*]|\*+[^*/])*\*+/|//[^\n]*)", " ");
++  return s;
++}
++inline string Tokens(string s) {
++  RE2::GlobalReplace(&s, R"(^\s+|\s+$)", "");
++  RE2::GlobalReplace(&s, R"(\s+)", " ");
++  RE2::GlobalReplace(&s, R"( *([^\w\s]) *)", R"(\1)");
++  return s;
++}
++// Require a bounded expression and an exact library token match, not a
++// function name. Unknown macros, arithmetic, precision or side effects fail
++// closed.
++struct Pattern {
++  string fragment, projection, model, power, divisor, threshold, uv, position;
++  bool Match(string source) {
++    if (source.size() > 65536 || source.find('\\') != string::npos ||
++        source.find('\0') != string::npos)
++      return false;
++    string s = Clean(source);
++    if (RE2::PartialMatch(
++            s, R"(\b(discard|inout|out|dFdx|dFdy|fwidth|gl_FragDepth\w*)\b)"))
++      return false;
++    RE2 define(R"((?m)^[ \t]*#define[ \t]+(\w+)(?:[ \t]+\w+)?[ \t]*\r?$)");
++    string id;
++    for (int i = 0; RE2::PartialMatch(s, define, &id); i++) {
++      if (i >= 32)
++        return false;
++      RE2::Replace(&s, define, " ");
++      if (RE2::PartialMatch(s, "\\b" + id + "\\b"))
++        return false;
++    }
++    if (s.find('#') != string::npos ||
++        !RE2::PartialMatch(s, R"(^\s*precision\s+highp\s+float\s*;)") ||
++        RE2::PartialMatch(
++            s, R"(precision\s+\w+\s+float[\s\S]*precision\s+\w+\s+float)") ||
++        RE2::PartialMatch(s, R"(\b(mix|sin|cos|pow|abs)\s*\([^;{}]*\)\s*\{)"))
++      return false;
++    string head, base, x, expr, y, fn, arg, scale, rgb, left, right, opacity,
++        tail;
++    if (!RE2::FullMatch(
++            s,
++            R"((?s)(.*?)(void\s+main\s*\(\s*(?:void)?\s*\)\s*\{\s*float\s+(\w+)\s*=\s*([^;{}]+);)(\s*float\s+(\w+)\s*=\s*(\w+)\s*\(([^;{}]+)\)\s*\*\s*(\w+)\s*/\s*(\w+)\s*;\s*gl_FragColor\s*=\s*vec4\s*\(([^;?{}]+),\s*(\w+)\s*[+-]\s*(\w+)\s*>=?\s*(\w+)\s*\?\s*(\w+)\s*:\s*0\.0+\s*\)\s*;\s*\}\s*))",
++            &head, &base, &x, &expr, &tail, &y, &fn, &arg, &scale, &divisor,
++            &rgb, &left, &right, &threshold, &opacity))
++      return false;
++    if (scale != x || left != x || right != y || x == y ||
++        RE2::PartialMatch(rgb, R"([^\w.,() +*/\s-]|\+\+|--)") ||
++        !RE2::FullMatch(rgb, R"((?s)\s*(?:mix|vec3)\s*\(.*\)\s*)"))
++      return false;
++    re2::StringPiece scan(rgb);
++    while (RE2::FindAndConsume(&scan, R"((\w+)\s*\()", &id))
++      if (id != "mix" && id != "vec3")
++        return false;
++    for (const auto& name : {divisor, threshold, opacity})
++      if (name == x || name == y ||
++          !RE2::PartialMatch(
++              head, "\\buniform\\s+(?:highp\\s+)?float\\s+" + name + "\\s*;"))
++        return false;
++    if (divisor == threshold || divisor == opacity || threshold == opacity)
++      return false;
++    RE2::GlobalReplace(&arg, R"(\s+)", "");
++    string bound;
++    if ((fn == "sin" || fn == "cos") && arg == x)
++      bound = "1.01";
++    else {
++      if (arg != "gl_FragCoord.xyz/(" + x + "*" + x + ")")
++        return false;
++      string lib = Clean(kSimplex);
++      RE2::GlobalReplace(&lib, R"(\bsnoise\b)", fn);
++      if (!Tokens(head).ends_with(Tokens(lib)))
++        return false;
++      bound = "2.2";
++    }
++    fragment = head + base + "\nif(" + x + ">=0.0009765625 && " + x +
++               "<=1.0 && " + divisor + ">=0.25 && " + x + "*(1.0+" + bound +
++               "/" + divisor + ")+0.0001<" + threshold + "){discard;}\n" + tail;
++    return true;
++  }
++  bool Geometry(const string& vertex) {
++    string v = Clean(vertex), varying, coord;
++    if (!RE2::PartialMatch(
++            v,
++            R"(void\s+main\s*\(\s*\)\s*\{\s*(\w+)\s*=\s*(\w+)\s*;\s*gl_Position\s*=\s*(\w+)\s*\*\s*(\w+)\s*\*\s*vec4\s*\(\s*(\w+)\.xyz\s*,\s*1\.0\s*\);\s*\}\s*$)",
++            &varying, &uv, &projection, &model, &position) ||
++        !RE2::PartialMatch(
++            fragment,
++            R"(void\s+main\s*\(\s*\)\s*\{\s*float\s+\w+\s*=\s*pow\(abs\((\w+)\.y\),\s*(\w+)\)\s*;)",
++            &coord, &power) ||
++        coord != varying || fragment.find("gl_FragCoord") == string::npos)
++      return false;
++    for (const auto& name :
++         {varying, uv, projection, model, position, string("main"),
++          string("vec4"), string("gl_Position")})
++      if (RE2::PartialMatch(v, "#\\s*define\\s+" + name + "\\b"))
++        return false;
++    return RE2::PartialMatch(fragment,
++                             "\\buniform\\s+float\\s+" + power + "\\s*;") &&
++           RE2::PartialMatch(v,
++                             "\\buniform\\s+mat4\\s+" + projection + "\\s*;") &&
++           RE2::PartialMatch(v, "\\buniform\\s+mat4\\s+" + model + "\\s*;");
++  }
++};
++// Cache view-independent UV bands only. Reproject even on cache hits.
++struct Mesh {
++  std::vector<uint16_t> indices, kept;
++  std::vector<float> vertices;
++  std::vector<std::pair<float, float>> spans;
++  std::vector<std::array<double, 2>> xy;
++  using Range = std::pair<size_t, size_t>;
++  std::map<int, std::vector<Range>> plans;
++  size_t range_count = 0;
++  bool Init(const std::vector<uint8_t>& pos,
++            const std::vector<uint8_t>& tex,
++            const std::vector<uint8_t>& idx) {
++    if (pos.empty() || pos.size() % 12 || tex.size() / 8 != pos.size() / 12 ||
++        tex.size() % 8 || idx.empty() || idx.size() % 6 || idx.size() > 131070)
++      return false;
++    vertices.resize(pos.size() / 4);
++    std::vector<float> uv(tex.size() / 4);
++    indices.resize(idx.size() / 2);
++    std::memcpy(vertices.data(), pos.data(), pos.size());
++    std::memcpy(uv.data(), tex.data(), tex.size());
++    std::memcpy(indices.data(), idx.data(), idx.size());
++    xy.resize(pos.size() / 12);
++    for (size_t i = 0; i < indices.size(); i += 3) {
++      float a = 1, b = 0;
++      for (size_t k = 0; k < 3; k++) {
++        size_t j = indices[i + k];
++        if (j >= xy.size())
++          return false;
++        float t = uv[j * 2 + 1];
++        if (!(t >= 0 && t <= 1))
++          return false;
++        a = std::min(a, t);
++        b = std::max(b, t);
++      }
++      if (b - a > 1. / 32)
++        return false;
++      spans.emplace_back(a, b);
++    }
++    return true;
++  }
++  bool Filter(const Matrix& m,
++              const Matrix& p,
++              double power,
++              double divisor,
++              double threshold,
++              int width,
++              int height) {
++    if (!(power > 0 && power <= 8 && divisor >= .25 && divisor <= 65536 &&
++          threshold > .0001 && threshold <= 1) ||
++        m[3] || m[7] || m[11] || m[15] != 1 || p[3] || p[7] || p[11] ||
++        p[15] != 1 || p[1] || p[2] || p[4] || p[6] || p[8] || p[9] ||
++        width <= 0 || height <= 0)
++      return false;
++    for (auto f : m)
++      if (!std::isfinite(f))
++        return false;
++    for (auto f : p)
++      if (!std::isfinite(f))
++        return false;
++    int lo = static_cast<int>(std::ceil(128 * std::pow(kMin, 1 / power))) + 4;
++    int hi = static_cast<int>(std::floor(
++                 128 * std::pow((threshold - .0001) / (1 + kBound / divisor),
++                                1 / power))) -
++             4;
++    if (hi <= lo)
++      return false;
++    int key = lo * 129 + hi;
++    if (!plans.contains(key)) {
++      if (plans.size() >= 128 || range_count >= 8192) {
++        plans.clear();
++        range_count = 0;
++      }
++      auto& plan = plans[key];
++      for (size_t i = 0; i < spans.size(); i++) {
++        if (spans[i].first * 128 < lo || spans[i].second * 128 > hi)
++          continue;
++        if (!plan.empty() && plan.back().second == i * 3)
++          plan.back().second += 3;
++        else
++          plan.emplace_back(i * 3, i * 3 + 3);
++      }
++      range_count += plan.size();
++    }
++    const auto& ranges = plans.at(key);
++    if (ranges.empty())
++      return false;
++    for (size_t i = 0; i < xy.size(); i++) {
++      double x = vertices[3 * i], y = vertices[3 * i + 1],
++             z = vertices[3 * i + 2];
++      xy[i] = {(m[0] * x + m[4] * y + m[8] * z) * p[0] * width * .5,
++               (m[1] * x + m[5] * y + m[9] * z) * p[5] * height * .5};
++    }
++    kept.clear();
++    size_t cursor = 0;
++    for (auto [begin, end] : ranges) {
++      kept.insert(kept.end(), indices.begin() + cursor,
++                  indices.begin() + begin);
++      for (size_t j = begin; j < end; j += 3) {
++        auto [x, y] = xy[indices[j]];
++        auto [u, v] = xy[indices[j + 1]];
++        auto [r, s] = xy[indices[j + 2]];
++        u -= x;
++        v -= y;
++        r -= x;
++        s -= y;
++        double area = u * s - v * r;
++        // Retain skinny silhouettes where multisample extrapolation matters.
++        if (!(std::isfinite(area) &&
++              area * area > std::max({u * u + v * v, r * r + s * s,
++                                      (r - u) * (r - u) + (s - v) * (s - v)})))
++          kept.insert(kept.end(), indices.begin() + j, indices.begin() + j + 3);
++      }
++      cursor = end;
++    }
++    kept.insert(kept.end(), indices.begin() + cursor, indices.end());
++    return kept.size() < indices.size();
++  }
++};
++}  // namespace blink::ff1
++#endif
+diff --git a/third_party/blink/renderer/modules/webgl/ff1_guard.h b/third_party/blink/renderer/modules/webgl/ff1_guard.h
+new file mode 100644
+--- /dev/null
++++ b/third_party/blink/renderer/modules/webgl/ff1_guard.h
+@@ -0,0 +1,365 @@
++// Copyright 2026 Feral File. Distributed under MPL-2.0.
++// Experimental WebGL 1 draw specialization. Never exposed to page script.
++#ifndef THIRD_PARTY_BLINK_RENDERER_MODULES_WEBGL_FF1_GUARD_H_
++#define THIRD_PARTY_BLINK_RENDERER_MODULES_WEBGL_FF1_GUARD_H_
++#include "base/feature_list.h"
++#include "base/logging.h"
++#include "ff1_bounds.h"
++#include "gpu/command_buffer/client/gles2_interface.h"
++namespace blink::ff1 {
++BASE_FEATURE(kFF1BoundedWebGL,
++             "FF1BoundedWebGL",
++             base::FEATURE_ENABLED_BY_DEFAULT);
++using GL = gpu::gles2::GLES2Interface;
++struct Uniform {
++  int target = -1;
++  GLenum type = 0;
++  Matrix value{};
++  bool dirty = true;
++};
++struct Variant {
++  GLuint program = 0;
++  std::map<int, Uniform> uniforms;
++  int pos = -1, uv = -1;
++  std::array<int, 5> keys{};
++  bool geometry = false;
++  bool valid = true;
++  bool reported = false;
++  void Set(int loc, GLenum type, const float* data, size_t count) {
++    auto it = uniforms.find(loc);
++    if (it == uniforms.end())
++      return;
++    auto& u = it->second;
++    if (type != u.type || !count || count > 16) {
++      valid = false;
++      return;
++    }
++    std::memcpy(u.value.data(), data, count * sizeof(float));
++    u.dirty = true;
++  }
++  void Apply(GL* gl) {
++    gl->UseProgram(program);
++    for (auto& [key, u] : uniforms) {
++      if (!u.dirty)
++        continue;
++      switch (u.type) {
++        case GL_FLOAT:
++          gl->Uniform1f(u.target, u.value[0]);
++          break;
++        case GL_FLOAT_VEC3:
++          gl->Uniform3fv(u.target, 1, u.value.data());
++          break;
++        case GL_FLOAT_MAT4:
++          gl->UniformMatrix4fv(u.target, 1, GL_FALSE, u.value.data());
++          break;
++      }
++      u.dirty = false;
++    }
++  }
++};
++// Context-local, bounded caches. IDs are private to one GLES command stream.
++// Store no Oilpan pointers and never reuse state across a context restore.
++class Guard {
++ public:
++  explicit Guard(uintptr_t owner) : owner_(owner) {}
++  static Guard* Get(const void* owner) {
++    for (auto* entry : slots_)
++      if (entry && entry->owner_ == reinterpret_cast<uintptr_t>(owner))
++        return entry;
++    return nullptr;
++  }
++  static void Reset(const void* owner, bool create = false) {
++    for (auto& entry : slots_)
++      if (entry && entry->owner_ == reinterpret_cast<uintptr_t>(owner)) {
++        delete entry;
++        entry = nullptr;
++      }
++    if (create && base::FeatureList::IsEnabled(kFF1BoundedWebGL)) {
++      for (auto& entry : slots_)
++        if (!entry) {
++          entry = new Guard(reinterpret_cast<uintptr_t>(owner));
++          return;
++        }
++    }
++  }
++  void Compile(GLuint shader, const string& text) {
++    sources_.erase(shader);
++    if (sources_.size() < 64 && text.size() <= 65536)
++      sources_.emplace(shader, text);
++  }
++  void Forget(GL* gl, GLuint id) {
++    auto it = programs_.find(id);
++    if (it != programs_.end()) {
++      gl->DeleteProgram(it->second.program);
++      programs_.erase(it);
++    }
++  }
++  void Link(GL* gl, GLuint id, GLuint vs, GLuint fs) {
++    Forget(gl, id);
++    if (!vs || !fs || programs_.size() >= 16 || !sources_.contains(fs) ||
++        !sources_.contains(vs))
++      return;
++    const auto& src = sources_.at(fs);
++    if (src.find("gl_FragColor") == string::npos ||
++        src.find('?') == string::npos)
++      return;
++    Pattern pattern;
++    if (!pattern.Match(src))
++      return;
++    GLint linked = 0;
++    gl->GetProgramiv(id, GL_LINK_STATUS, &linked);
++    if (!linked)
++      return;
++    // Link a separate program, leaving source, active uniforms and locations
++    // of the public program unchanged. Never swap a failed variant into a draw.
++    GLuint fragment = gl->CreateShader(GL_FRAGMENT_SHADER);
++    if (!fragment)
++      return;
++    const char* code = pattern.fragment.c_str();
++    GLint len = static_cast<GLint>(pattern.fragment.size());
++    gl->ShaderSource(fragment, 1, &code, &len);
++    gl->CompileShader(fragment);
++    GLint ok = 0;
++    gl->GetShaderiv(fragment, GL_COMPILE_STATUS, &ok);
++    GLuint alt = ok ? gl->CreateProgram() : 0;
++    if (!alt) {
++      gl->DeleteShader(fragment);
++      return;
++    }
++    gl->AttachShader(alt, vs);
++    gl->AttachShader(alt, fragment);
++    gl->DeleteShader(fragment);
++    Variant v;
++    v.program = alt;
++    if (!Mirror(gl, id, v)) {
++      gl->DeleteProgram(alt);
++      return;
++    }
++    if (pattern.Geometry(sources_.at(vs))) {
++      v.pos = gl->GetAttribLocation(id, pattern.position.c_str());
++      v.uv = gl->GetAttribLocation(id, pattern.uv.c_str());
++      v.geometry = v.pos >= 0 && v.uv >= 0 && v.pos != v.uv;
++      size_t i = 0;
++      for (const string& name :
++           {pattern.model, pattern.projection, pattern.power, pattern.divisor,
++            pattern.threshold}) {
++        int loc = gl->GetUniformLocation(id, name.c_str());
++        if (!v.uniforms.contains(loc) ||
++            v.uniforms.at(loc).type != (i < 2 ? GL_FLOAT_MAT4 : GL_FLOAT))
++          v.geometry = false;
++        v.keys[i++] = loc;
++      }
++    }
++    programs_.emplace(id, std::move(v));
++  }
++  void Set(GLuint id, int loc, GLenum type, const float* data, size_t count) {
++    auto it = programs_.find(id);
++    if (it != programs_.end())
++      it->second.Set(loc, type, data, count);
++  }
++  void Buffer(GLuint id, const void* data = nullptr, size_t size = 0) {
++    if (buffers_.contains(id)) {
++      bytes_ -= buffers_.at(id).size();
++      buffers_.erase(id);
++      std::erase_if(meshes_, [id](const auto& entry) {
++        const auto& key = entry.first;
++        return key[0] == id || key[1] == id || key[2] == id;
++      });
++    }
++    if (!id || !data || !size || size >= 1048576 || size + bytes_ > 16777216 ||
++        buffers_.size() >= 512)
++      return;
++    auto& bytes = buffers_[id];
++    bytes.resize(size);
++    std::memcpy(bytes.data(), data, size);
++    bytes_ += size;
++  }
++  void Dirty() { dirty_ = true; }
++  void AttribChanged() { attributes_.clear(); }
++  bool Draw(GL* gl,
++            GLuint id,
++            GLuint vao,
++            GLuint element,
++            int width,
++            int height,
++            GLenum mode,
++            GLint first,
++            GLsizei count,
++            GLenum type,
++            int64_t offset) {
++    auto it = programs_.find(id);
++    if (it == programs_.end() || !it->second.valid || mode != GL_TRIANGLES ||
++        count <= 0)
++      return false;
++    if (dirty_) {
++      allowed_ = gl->IsEnabled(GL_BLEND) &&
++                 !gl->IsEnabled(GL_SAMPLE_ALPHA_TO_COVERAGE) &&
++                 Param(gl, GL_BLEND_SRC_RGB) == GL_SRC_ALPHA &&
++                 Param(gl, GL_BLEND_DST_RGB) == GL_ONE_MINUS_SRC_ALPHA &&
++                 Param(gl, GL_BLEND_SRC_ALPHA) == GL_ONE &&
++                 Param(gl, GL_BLEND_DST_ALPHA) == GL_ONE_MINUS_SRC_ALPHA &&
++                 Param(gl, GL_BLEND_EQUATION_RGB) == GL_FUNC_ADD &&
++                 Param(gl, GL_BLEND_EQUATION_ALPHA) == GL_FUNC_ADD;
++      std::array<GLint, 4> viewport{};
++      gl->GetIntegerv(GL_VIEWPORT, viewport.data());
++      viewport_ = viewport;
++      dirty_ = false;
++    }
++    if (!allowed_)
++      return false;
++    auto& v = it->second;
++    Mesh* part = nullptr;
++    if (viewport_ == std::array<GLint, 4>{0, 0, width, height} &&
++        type == GL_UNSIGNED_SHORT && !offset && element && v.geometry &&
++        width > 0 && height > 0)
++      part = Filter(gl, v, vao, element, count, width, height);
++    if (part && !scratch_)
++      gl->GenBuffers(1, &scratch_);
++    if (!v.reported) {
++      VLOG(1) << "FF1 native bounded shader draw";
++      v.reported = true;
++    }
++    v.Apply(gl);
++    if (part && scratch_) {
++      if (!reported_geometry_) {
++        VLOG(1) << "FF1 native mesh reduction " << count << " -> "
++                << part->kept.size();
++        reported_geometry_ = true;
++      }
++      gl->BindBuffer(GL_ELEMENT_ARRAY_BUFFER, scratch_);
++      gl->BufferData(GL_ELEMENT_ARRAY_BUFFER,
++                     static_cast<GLsizeiptr>(part->kept.size() * 2),
++                     part->kept.data(), GL_STREAM_DRAW);
++      gl->DrawElements(mode, static_cast<GLsizei>(part->kept.size()), type,
++                       nullptr);
++      gl->BindBuffer(GL_ELEMENT_ARRAY_BUFFER, element);
++    } else if (type) {
++      gl->DrawElements(mode, count, type,
++                       reinterpret_cast<void*>(static_cast<intptr_t>(offset)));
++    } else
++      gl->DrawArrays(mode, first, count);
++    gl->UseProgram(id);
++    return true;
++  }
++
++ private:
++  static int Param(GL* gl, GLenum key) {
++    GLint x = 0;
++    gl->GetIntegerv(key, &x);
++    return x;
++  }
++  static bool Mirror(GL* gl, GLuint id, Variant& v) {
++    std::array<char, 256> name{};
++    GLint n = 0;
++    gl->GetProgramiv(id, GL_ACTIVE_ATTRIBUTES, &n);
++    if (n < 0 || n > 16)
++      return false;
++    for (int i = 0; i < n; i++) {
++      GLsizei len = 0;
++      GLint size = 0;
++      GLenum type = 0;
++      gl->GetActiveAttrib(id, i, 256, &len, &size, &type, name.data());
++      if (len <= 0 || len >= 255 || size != 1 ||
++          (type != GL_FLOAT_VEC2 && type != GL_FLOAT_VEC3))
++        return false;
++      int loc = gl->GetAttribLocation(id, name.data());
++      if (loc < 0)
++        return false;
++      gl->BindAttribLocation(v.program, static_cast<GLuint>(loc), name.data());
++    }
++    gl->LinkProgram(v.program);
++    GLint linked = 0;
++    gl->GetProgramiv(v.program, GL_LINK_STATUS, &linked);
++    if (!linked)
++      return false;
++    gl->GetProgramiv(id, GL_ACTIVE_UNIFORMS, &n);
++    if (n <= 0 || n > 32)
++      return false;
++    for (int i = 0; i < n; i++) {
++      GLsizei len = 0;
++      GLint size = 0;
++      GLenum type = 0;
++      gl->GetActiveUniform(id, i, 256, &len, &size, &type, name.data());
++      if (len <= 0 || len >= 255 || size != 1 ||
++          std::strchr(name.data(), '[') ||
++          (type != GL_FLOAT && type != GL_FLOAT_VEC3 && type != GL_FLOAT_MAT4))
++        return false;
++      int loc = gl->GetUniformLocation(id, name.data());
++      int target = gl->GetUniformLocation(v.program, name.data());
++      if (loc < 0 || target < 0)
++        return false;
++      v.uniforms.emplace(loc, Uniform{target, type});
++    }
++    return true;
++  }
++  GLuint Attribute(GL* gl, GLuint vao, GLuint index, int components) {
++    std::array<GLuint, 3> key{vao, index, static_cast<GLuint>(components)};
++    if (attributes_.contains(key))
++      return attributes_.at(key);
++    auto param = [&](GLenum pname) {
++      GLint x = 0;
++      gl->GetVertexAttribiv(index, pname, &x);
++      return x;
++    };
++    if (!param(GL_VERTEX_ATTRIB_ARRAY_ENABLED) ||
++        param(GL_VERTEX_ATTRIB_ARRAY_SIZE) != components ||
++        param(GL_VERTEX_ATTRIB_ARRAY_TYPE) != GL_FLOAT ||
++        param(GL_VERTEX_ATTRIB_ARRAY_NORMALIZED) ||
++        param(GL_VERTEX_ATTRIB_ARRAY_STRIDE))
++      return 0;
++    void* offset = nullptr;
++    gl->GetVertexAttribPointerv(index, GL_VERTEX_ATTRIB_ARRAY_POINTER, &offset);
++    if (offset)
++      return 0;
++    auto id = static_cast<GLuint>(param(GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING));
++    if (attributes_.size() < 128)
++      attributes_[key] = id;
++    return id;
++  }
++  Mesh* Filter(GL* gl,
++               Variant& v,
++               GLuint vao,
++               GLuint idx,
++               int count,
++               int width,
++               int height) {
++    if (!buffers_.contains(idx) ||
++        buffers_.at(idx).size() != static_cast<size_t>(count) * 2)
++      return nullptr;
++    auto a = Attribute(gl, vao, static_cast<GLuint>(v.pos), 3);
++    auto b = Attribute(gl, vao, static_cast<GLuint>(v.uv), 2);
++    if (!buffers_.contains(a) || !buffers_.contains(b))
++      return nullptr;
++    std::array<GLuint, 3> key{a, b, idx};
++    if (!meshes_.contains(key)) {
++      if (meshes_.size() >= 8)
++        return nullptr;
++      Mesh mesh;
++      if (!mesh.Init(buffers_.at(a), buffers_.at(b), buffers_.at(idx)))
++        return nullptr;
++      meshes_.emplace(key, std::move(mesh));
++    }
++    auto& mesh = meshes_.at(key);
++    auto value = [&](size_t i) -> const Matrix& {
++      return v.uniforms.at(v.keys[i]).value;
++    };
++    if (!mesh.Filter(value(0), value(1), value(2)[0], value(3)[0], value(4)[0],
++                     width, height))
++      return nullptr;
++    return &mesh;
++  }
++  inline static thread_local std::array<Guard*, 4> slots_{};
++  uintptr_t owner_;
++  std::array<GLint, 4> viewport_{};
++  bool dirty_ = true, allowed_ = false;
++  size_t bytes_ = 0;
++  bool reported_geometry_ = false;
++  GLuint scratch_ = 0;
++  std::map<GLuint, string> sources_;
++  std::map<GLuint, Variant> programs_;
++  std::map<GLuint, std::vector<uint8_t>> buffers_;
++  std::map<std::array<GLuint, 3>, Mesh> meshes_;
++  std::map<std::array<GLuint, 3>, GLuint> attributes_;
++};
++}  // namespace blink::ff1
++#endif
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+@@ -199,6 +199,8 @@
+   };                                                       \
+   GetCurrentUnpackState(params)
+
++#include "third_party/blink/renderer/modules/webgl/ff1_guard.h"
++
+ namespace blink {
+
+ bool WebGLRenderingContextBase::webgl_context_limits_initialized_ = false;
+@@ -1487,6 +1489,7 @@
+ }
+
+ void WebGLRenderingContextBase::InitializeNewContext() {
++  ff1::Guard::Reset(this, !IsWebGL2());
+   DCHECK(!isContextLost());
+   DCHECK(GetDrawingBuffer());
+
+@@ -1659,6 +1662,7 @@
+ }
+
+ WebGLRenderingContextBase::~WebGLRenderingContextBase() {
++  ff1::Guard::Reset(this);
+   // It's forbidden to refer to other GC'd objects in a GC'd object's
+   // destructor. It's useful for DrawingBuffer to guarantee that it
+   // calls its DrawingBufferClient during its own destruction, but if
+@@ -1694,6 +1698,7 @@
+ }
+
+ void WebGLRenderingContextBase::DestroyContext() {
++  ff1::Guard::Reset(this);
+   if (!GetDrawingBuffer())
+     return;
+
+@@ -2809,6 +2814,9 @@
+ }
+
+ void WebGLRenderingContextBase::blendEquation(GLenum mode) {
++  if (auto* guard = ff1::Guard::Get(this)) {
++    guard->Dirty();
++  }
+   if (isContextLost() || !ValidateBlendEquation("blendEquation", mode))
+     return;
+   ContextGL()->BlendEquation(mode);
+@@ -2816,6 +2824,9 @@
+
+ void WebGLRenderingContextBase::blendEquationSeparate(GLenum mode_rgb,
+                                                       GLenum mode_alpha) {
++  if (auto* guard = ff1::Guard::Get(this)) {
++    guard->Dirty();
++  }
+   if (isContextLost() ||
+       !ValidateBlendEquation("blendEquationSeparate", mode_rgb) ||
+       !ValidateBlendEquation("blendEquationSeparate", mode_alpha))
+@@ -2824,6 +2835,9 @@
+ }
+
+ void WebGLRenderingContextBase::blendFunc(GLenum sfactor, GLenum dfactor) {
++  if (auto* guard = ff1::Guard::Get(this)) {
++    guard->Dirty();
++  }
+   if (isContextLost() ||
+       !ValidateBlendFuncFactors("blendFunc", sfactor, dfactor))
+     return;
+@@ -2834,6 +2848,9 @@
+                                                   GLenum dst_rgb,
+                                                   GLenum src_alpha,
+                                                   GLenum dst_alpha) {
++  if (auto* guard = ff1::Guard::Get(this)) {
++    guard->Dirty();
++  }
+   // Note: Alpha does not have the same restrictions as RGB.
+   if (isContextLost() ||
+       !ValidateBlendFuncFactors("blendFuncSeparate", src_rgb, dst_rgb))
+@@ -2879,6 +2896,11 @@
+   if (!ValidateBufferDataBufferSize("bufferData", size))
+     return;
+
++  if (auto* guard = ff1::Guard::Get(this)) {
++    guard->Buffer(ObjectOrZero(buffer),
++                  usage == GL_STATIC_DRAW ? data : nullptr,
++                  static_cast<size_t>(size));
++  }
+   buffer->SetSize(size);
+
+   ContextGL()->BufferData(target, static_cast<GLsizeiptr>(size), data, usage);
+@@ -2935,6 +2957,9 @@
+     return;
+   }
+
++  if (auto* guard = ff1::Guard::Get(this)) {
++    guard->Buffer(ObjectOrZero(buffer));
++  }
+   ContextGL()->BufferSubData(target, static_cast<GLintptr>(offset),
+                              static_cast<GLintptr>(size), data);
+ }
+@@ -3080,6 +3105,13 @@
+   if (!ValidateWebGLProgramOrShader("compileShader", shader))
+     return;
+   ContextGL()->CompileShader(ObjectOrZero(shader));
++  if (auto* guard = ff1::Guard::Get(this)) {
++    const auto& src = shader->Source();
++    guard->Compile(ObjectOrZero(shader),
++                   src.length() <= 65536 && src.ContainsOnlyAsciiOrEmpty()
++                       ? src.Utf8()
++                       : std::string());
++  }
+ }
+
+ void WebGLRenderingContextBase::compressedTexImage2D(
+@@ -3303,6 +3335,12 @@
+ }
+
+ void WebGLRenderingContextBase::deleteBuffer(WebGLBuffer* buffer) {
++  if (buffer && !isContextLost() && buffer->Validate(this)) {
++    if (auto* guard = ff1::Guard::Get(this)) {
++      guard->Buffer(ObjectOrZero(buffer));
++      guard->AttribChanged();
++    }
++  }
+   if (!DeleteObject(buffer))
+     return;
+   RemoveBoundBuffer(buffer);
+@@ -3327,6 +3365,11 @@
+ }
+
+ void WebGLRenderingContextBase::deleteProgram(WebGLProgram* program) {
++  if (!isContextLost() && program && program->Validate(this)) {
++    if (auto* guard = ff1::Guard::Get(this)) {
++      guard->Forget(ContextGL(), ObjectOrZero(program));
++    }
++  }
+   DeleteObject(program);
+   // We don't reset m_currentProgram to 0 here because the deletion of the
+   // current program is delayed.
+@@ -3439,6 +3482,9 @@
+ }
+
+ void WebGLRenderingContextBase::disable(GLenum cap) {
++  if (auto* guard = ff1::Guard::Get(this)) {
++    guard->Dirty();
++  }
+   if (isContextLost() || !ValidateCapability("disable", cap))
+     return;
+   if (cap == GL_STENCIL_TEST) {
+@@ -3459,6 +3505,9 @@
+ }
+
+ void WebGLRenderingContextBase::disableVertexAttribArray(GLuint index) {
++  if (auto* guard = ff1::Guard::Get(this)) {
++    guard->AttribChanged();
++  }
+   if (isContextLost())
+     return;
+   if (index >= max_vertex_attribs_) {
+@@ -3546,8 +3595,26 @@
+   if (!ValidateDrawArrays("drawArrays"))
+     return;
+
+-  DrawWrapper("drawArrays", CanvasPerformanceMonitor::DrawType::kDrawArrays,
+-              [&]() { ContextGL()->DrawArrays(mode, first, count); });
++  DrawWrapper(
++      "drawArrays", CanvasPerformanceMonitor::DrawType::kDrawArrays, [&]() {
++        if (current_program_ && !framebuffer_binding_ && !depth_mask_ &&
++            !stencil_enabled_ &&
++            !ExtensionEnabled(kOESDrawBuffersIndexedName) &&
++            !current_program_->MarkedForDeletion()) {
++          if (auto* guard = ff1::Guard::Get(this)) {
++            if (guard->Draw(
++                    ContextGL(), ObjectOrZero(current_program_.Get()),
++                    ObjectOrZero(bound_vertex_array_object_.Get()),
++                    ObjectOrZero(
++                        bound_vertex_array_object_->BoundElementArrayBuffer()),
++                    drawingBufferWidth(), drawingBufferHeight(), mode, first,
++                    count, 0, 0)) {
++              return;
++            }
++          }
++        }
++        ContextGL()->DrawArrays(mode, first, count);
++      });
+ }
+
+ void WebGLRenderingContextBase::drawElements(GLenum mode,
+@@ -3557,12 +3624,29 @@
+   if (!ValidateDrawElements("drawElements", type, offset))
+     return;
+
+-  DrawWrapper("drawElements", CanvasPerformanceMonitor::DrawType::kDrawElements,
+-              [&]() {
+-                ContextGL()->DrawElements(
+-                    mode, count, type,
+-                    reinterpret_cast<void*>(static_cast<intptr_t>(offset)));
+-              });
++  DrawWrapper(
++      "drawElements", CanvasPerformanceMonitor::DrawType::kDrawElements, [&]() {
++        if (current_program_ && !framebuffer_binding_ && !depth_mask_ &&
++            !stencil_enabled_ &&
++            !ExtensionEnabled(kOESDrawBuffersIndexedName) &&
++            !current_program_->MarkedForDeletion()) {
++          if (auto* guard = ff1::Guard::Get(this)) {
++            if (type != 0 &&
++                guard->Draw(
++                    ContextGL(), ObjectOrZero(current_program_.Get()),
++                    ObjectOrZero(bound_vertex_array_object_.Get()),
++                    ObjectOrZero(
++                        bound_vertex_array_object_->BoundElementArrayBuffer()),
++                    drawingBufferWidth(), drawingBufferHeight(), mode, 0, count,
++                    type, offset)) {
++              return;
++            }
++          }
++        }
++        ContextGL()->DrawElements(
++            mode, count, type,
++            reinterpret_cast<void*>(static_cast<intptr_t>(offset)));
++      });
+ }
+
+ void WebGLRenderingContextBase::DrawArraysInstancedANGLE(GLenum mode,
+@@ -3597,6 +3681,9 @@
+ }
+
+ void WebGLRenderingContextBase::enable(GLenum cap) {
++  if (auto* guard = ff1::Guard::Get(this)) {
++    guard->Dirty();
++  }
+   if (isContextLost() || !ValidateCapability("enable", cap))
+     return;
+   if (cap == GL_STENCIL_TEST) {
+@@ -3617,6 +3704,9 @@
+ }
+
+ void WebGLRenderingContextBase::enableVertexAttribArray(GLuint index) {
++  if (auto* guard = ff1::Guard::Get(this)) {
++    guard->AttribChanged();
++  }
+   if (isContextLost())
+     return;
+   if (index >= max_vertex_attribs_) {
+@@ -5174,6 +5264,11 @@
+   }
+
+   program->IncreaseLinkCount();
++  if (auto* guard = ff1::Guard::Get(this)) {
++    guard->Link(ContextGL(), ObjectOrZero(program),
++                ObjectOrZero(program->GetAttachedShader(GL_VERTEX_SHADER)),
++                ObjectOrZero(program->GetAttachedShader(GL_FRAGMENT_SHADER)));
++  }
+ }
+
+ void WebGLRenderingContextBase::pixelStorei(GLenum pname, GLint param) {
+@@ -7317,6 +7412,10 @@
+   }
+
+   ContextGL()->Uniform1f(location->Location(), x);
++  if (auto* guard = ff1::Guard::Get(this)) {
++    guard->Set(ObjectOrZero(current_program_.Get()), location->Location(),
++               GL_FLOAT, &x, 1);
++  }
+ }
+
+ void WebGLRenderingContextBase::uniform1fv(const WebGLUniformLocation* location,
+@@ -7330,6 +7429,10 @@
+   }
+
+   ContextGL()->Uniform1fv(location->Location(), length, data);
++  if (auto* guard = ff1::Guard::Get(this)) {
++    guard->Set(ObjectOrZero(current_program_.Get()), location->Location(),
++               GL_FLOAT, data, length == 1 ? 1 : 0);
++  }
+ }
+
+ void WebGLRenderingContextBase::uniform1i(const WebGLUniformLocation* location,
+@@ -7421,6 +7524,11 @@
+   }
+
+   ContextGL()->Uniform3f(location->Location(), x, y, z);
++  const std::array<float, 3> values{x, y, z};
++  if (auto* guard = ff1::Guard::Get(this)) {
++    guard->Set(ObjectOrZero(current_program_.Get()), location->Location(),
++               GL_FLOAT_VEC3, values.data(), 3);
++  }
+ }
+
+ void WebGLRenderingContextBase::uniform3fv(const WebGLUniformLocation* location,
+@@ -7434,6 +7542,10 @@
+   }
+
+   ContextGL()->Uniform3fv(location->Location(), length, data);
++  if (auto* guard = ff1::Guard::Get(this)) {
++    guard->Set(ObjectOrZero(current_program_.Get()), location->Location(),
++               GL_FLOAT_VEC3, data, length == 1 ? 3 : 0);
++  }
+ }
+
+ void WebGLRenderingContextBase::uniform3i(const WebGLUniformLocation* location,
+@@ -7559,6 +7671,10 @@
+     return;
+   }
+   ContextGL()->UniformMatrix4fv(location->Location(), length, transpose, data);
++  if (auto* guard = ff1::Guard::Get(this)) {
++    guard->Set(ObjectOrZero(current_program_.Get()), location->Location(),
++               GL_FLOAT_MAT4, data, length == 1 && !transpose ? 16 : 0);
++  }
+ }
+
+ void WebGLRenderingContextBase::useProgram(WebGLProgram* program) {
+@@ -7686,6 +7802,9 @@
+                                                     GLboolean normalized,
+                                                     GLsizei stride,
+                                                     int64_t offset) {
++  if (auto* guard = ff1::Guard::Get(this)) {
++    guard->AttribChanged();
++  }
+   if (isContextLost())
+     return;
+   if (index >= max_vertex_attribs_) {
+@@ -7710,6 +7829,9 @@
+
+ void WebGLRenderingContextBase::VertexAttribDivisorANGLE(GLuint index,
+                                                          GLuint divisor) {
++  if (auto* guard = ff1::Guard::Get(this)) {
++    guard->AttribChanged();
++  }
+   if (isContextLost())
+     return;
+
+@@ -7726,6 +7848,9 @@
+                                          GLint y,
+                                          GLsizei width,
+                                          GLsizei height) {
++  if (auto* guard = ff1::Guard::Get(this)) {
++    guard->Dirty();
++  }
+   if (isContextLost())
+     return;
+   ContextGL()->Viewport(x, y, width, height);

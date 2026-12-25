@@ -54,3 +54,71 @@ Feral File licenses its build scripts and configuration under the [Mozilla Publi
 ### Codec patent notice
 
 This SDK enables H.264 and AAC and supports HEVC playback on compatible hardware. Feral File grants no codec patent license with this download. Depending on where and how you use or distribute the SDK, you may need separate licenses from the relevant patent holders. See [Google’s CEF build guidance](https://support.google.com/webdesigner/answer/10043691?hl=en).
+
+## Native WebGL trial
+
+This branch builds a test SDK from the security-patched CEF 158.0.7 source.
+It enables the experimental Chromium feature `FF1BoundedWebGL` by default.
+To run the unchanged WebGL path in this build, pass
+`--disable-features=FF1BoundedWebGL` at Chromium startup and verify the
+renderer receives the switch. Use a separate, clean source volume for builds
+of this branch. The recipe does not reverse prior patches.
+
+The patch lives in Blink's WebGL 1 implementation. It uses no injected
+JavaScript, page identifiers or shader annotations. At link time it recognizes
+a limited class of high-precision threshold masks and prepares a private
+program. It keeps the public shader and program intact. At draw time it
+checks blend, depth, stencil and framebuffer state, mirrors supported
+uniforms and restores the original program and index binding after use.
+Eligible indexed meshes use cached UV ranges and a fresh projection test.
+Buffer writes invalidate dependent plans.
+
+This is deliberately narrower than arbitrary WebGL. There are four cache
+slots per thread, a 16 MiB static buffer budget per context, and at most
+eight cached meshes per context. Unsupported shader forms, layouts or
+uniforms fall back to the original draw. These limits do not cap the
+artwork's own allocations. The bound and rasterization margins are
+experimental. Verify visual equivalence on each target GPU before adoption.
+
+Run `tests/run-native-webgl` on Linux with Git, pkg-config, a C++20 compiler
+and libre2-dev. These tests exercise eligibility, rejection and projected
+geometry. They do not validate browser state or GPU output. Compare against
+the p1 library using the same host and resources, review separate pixel
+captures from matched frames and check unaffected works for regressions.
+
+### Comparing pages with an independent video clock
+
+A held animation callback does not freeze a playing HTML video. In diagnostic
+runs, take a burst of full RGB P6 captures during each held animation step.
+Record the step and build for each capture. Run this comparison separately
+from the performance benchmark.
+
+```sh
+python3 tests/test_video_frames.py
+c++ -std=c++20 -O3 tests/compare_video_frames.cc -o /tmp/compare-video
+ffmpeg -i "$VIDEO" -t 18 -vf scale=108:108 -pix_fmt rgb24 -f rawvideo clip.rgb
+/tmp/compare-video clip.rgb "$LEFT" "$TOP" "$SIDE" < manifest.txt
+```
+
+Each manifest line contains an integer step, A or B, and a whitespace-free
+capture path. The region is the visible square video in physical pixels.
+Its side must be a multiple of 108. Supply a clip covering the capture
+window, starting at the first source frame. The tool estimates a zero-based
+video frame number independently for each capture using RGB RMS error.
+It rejects errors above 6 channel levels and ambiguous nearest neighbors.
+This identifies visual content, not a decoder timestamp.
+
+The comparator groups by both animation step and source frame. It compares
+every RGB byte at original resolution, including the video. An unmatched
+capture is never counted as a passing comparison. Duplicate captures cannot
+hide a mismatch. Exit 1 means a matched group differed, 2 indicates invalid
+input or a step with no usable pair, and 0 indicates exact matches in every
+compared group with at least one pair per supplied step. Check coverage and
+unpaired counts before interpreting a sparse sample.
+
+For pages that sample video into a persistent canvas, matching the current
+video frame does not establish that earlier draws saw the same inputs.
+Repeat the capture on each build and compare same-build runs as controls.
+Keep all mismatches in the report. If controls also differ, a conclusive
+rendering comparison requires replaying identical media samples at every
+canvas read, including the first draw.
