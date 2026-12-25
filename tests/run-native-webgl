@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Run the CPU tests without a Chromium checkout. Requires C++20, git and libre2-dev.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+temp="$(mktemp -d)"
+trap 'rm -rf "$temp"' EXIT
+cd "$temp"
+webgl=third_party/blink/renderer/modules/webgl
+git apply --include="$webgl/ff1_bounds.h" "$root/patches/chromium/0002-native-webgl-guard.patch"
+mkdir -p third_party/re2/src
+ln -s "$(pkg-config --variable=includedir re2)/re2" third_party/re2/src/re2
+"${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -I. -I"$webgl" \
+  "$root/tests/native_webgl_test.cc" -lre2 -o test-native
+./test-native

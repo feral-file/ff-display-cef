@@ -54,3 +54,34 @@ Feral File licenses its build scripts and configuration under the [Mozilla Publi
 ### Codec patent notice
 
 This SDK enables H.264 and AAC and supports HEVC playback on compatible hardware. Feral File grants no codec patent license with this download. Depending on where and how you use or distribute the SDK, you may need separate licenses from the relevant patent holders. See [Google’s CEF build guidance](https://support.google.com/webdesigner/answer/10043691?hl=en).
+
+## Native WebGL trial
+
+This branch builds a test SDK from the security-patched CEF 158.0.7 source.
+It enables the experimental Chromium feature `FF1BoundedWebGL` by default.
+To run the unchanged WebGL path in this build, pass
+`--disable-features=FF1BoundedWebGL` at Chromium startup and verify the
+renderer receives the switch. Use a separate, clean source volume for builds
+of this branch. The recipe does not reverse prior patches.
+
+The patch lives in Blink's WebGL 1 implementation. It uses no injected
+JavaScript, page identifiers or shader annotations. At link time it recognizes
+a limited class of high-precision threshold masks and prepares a private
+program. It keeps the public shader and program intact. At draw time it
+checks blend, depth, stencil and framebuffer state, mirrors supported
+uniforms and restores the original program and index binding after use.
+Eligible indexed meshes use cached UV ranges and a fresh projection test.
+Buffer writes invalidate dependent plans.
+
+This is deliberately narrower than arbitrary WebGL. There are four cache
+slots per thread, a 16 MiB static buffer budget per context, and at most
+eight cached meshes per context. Unsupported shader forms, layouts or
+uniforms fall back to the original draw. These limits do not cap the
+artwork's own allocations. The bound and rasterization margins are
+experimental. Verify visual equivalence on each target GPU before adoption.
+
+Run `tests/run-native-webgl` on Linux with Git, pkg-config, a C++20 compiler
+and libre2-dev. These tests exercise eligibility, rejection and projected
+geometry. They do not validate browser state or GPU output. Compare against
+the p1 library using the same host and resources, review separate pixel
+captures from matched frames and check unaffected works for regressions.
