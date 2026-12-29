@@ -3,7 +3,18 @@ set -euo pipefail
 # shellcheck source=config/cef.env
 source /recipe/config/cef.env
 [[ $(uname -m) == x86_64 ]]
-work="/work/$CEF_COMMIT"
+# automate-git preserves local changes. Never reuse a checkout across
+# backport sets, including when the final patch has been removed.
+shopt -s nullglob
+patches=(/recipe/patches/chromium/*.patch)
+shopt -u nullglob
+patch_manifest() {
+  for patch in "${patches[@]}"; do
+    (cd /recipe && sha256sum "${patch#/recipe/}")
+  done
+}
+patch_key=$(patch_manifest | sha256sum | cut -d' ' -f1)
+work="/work/$CEF_COMMIT-$patch_key"
 mkdir -p "$work"
 cd "$work"
 if [[ ! -d chromium/src && $(df -Pk . | awk 'END {print $4}') -lt 230686720 ]]; then
@@ -23,9 +34,6 @@ automate=(python3 automate-git.py --download-dir="$work" --branch="$CEF_BRANCH" 
 # Check out first, apply the Chromium backports, then build. With
 # --no-chromium-history, automate-git only checks Chromium out when the tree
 # is new, so a rerun keeps an already patched tree; --no-update keeps it too.
-shopt -s nullglob
-patches=(/recipe/patches/chromium/*.patch)
-shopt -u nullglob
 "${automate[@]}" --no-build --no-distrib
 for patch in "${patches[@]}"; do
   if git -C chromium/src apply --reverse --check "$patch" 2>/dev/null; then
@@ -47,10 +55,7 @@ grep -Eq '^use_vaapi *= *true' "$args"
 
 # Record the backports inside the SDK: its name and version still say
 # +chromium-$CHROMIUM_VERSION, the same as an unpatched build.
-: > "${sdk[0]}/chromium-patches.txt"
-for patch in "${patches[@]}"; do
-  (cd /recipe && sha256sum "${patch#/recipe/}") >> "${sdk[0]}/chromium-patches.txt"
-done
+patch_manifest > "${sdk[0]}/chromium-patches.txt"
 
 stage=$(mktemp -d /cache/.building.XXXXXXXX)
 trap 'rm -r -- "$stage"' EXIT

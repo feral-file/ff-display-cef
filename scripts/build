@@ -8,11 +8,11 @@ mkdir -p "$cache"
 cache=$(cd "$cache" && pwd -P)
 # Chromium backports change the SDK bytes, so they are part of the cache key.
 shopt -s nullglob
-recipe_files=(config/cef.env scripts/build scripts/build-linux patches/chromium/*.patch)
+recipe_files=(config/cef.env scripts/build scripts/build-linux scripts/verify-sdk patches/chromium/*.patch)
 recipe=$(shasum -a 256 "${recipe_files[@]}" | shasum -a 256 | cut -d' ' -f1)
 key="$CEF_COMMIT-$recipe"
 if [[ -d "$cache/$key" ]]; then
-  (cd "$cache/$key" && shasum -a 256 -c SHA256SUMS)
+  scripts/verify-sdk "$cache/$key"
   echo "$cache/$key"
   exit 0
 fi

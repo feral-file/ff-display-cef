@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+# shellcheck source=config/cef.env
+source config/cef.env
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+sdk="cef_binary_0.0.0+g${CEF_COMMIT:0:7}+chromium-${CHROMIUM_VERSION}_linux64_minimal"
+shopt -s nullglob
+patches=(patches/chromium/*.patch)
+if (( ${#patches[@]} )); then
+  shasum -a 256 "${patches[@]}" > "$tmp/chromium-patches.txt"
+else
+  : > "$tmp/chromium-patches.txt"
+fi
+cd "$tmp"
+mkdir "$sdk"
+cp chromium-patches.txt "$sdk"
+echo "$GN_DEFINES" > args.gn
+package() {
+  tar -cJf "$sdk.tar.xz" "$sdk"
+  shasum -a 256 "$sdk.tar.xz" args.gn chromium-patches.txt > SHA256SUMS
+}
+reject() {
+  if "$root/scripts/verify-sdk" "$tmp" >/dev/null 2>&1; then
+    echo "Accepted invalid SDK: $1" >&2
+    exit 1
+  fi
+}
+package
+"$root/scripts/verify-sdk" "$tmp"
+shasum -a 256 args.gn chromium-patches.txt > SHA256SUMS
+reject 'missing archive checksum'
+touch cef_binary_extra_linux64_minimal.tar.xz
+package
+reject 'ambiguous archive'
+rm cef_binary_extra_linux64_minimal.tar.xz
+package
+echo changed >> args.gn
+reject 'stale build arguments'
+echo stale >> "$sdk/chromium-patches.txt"
+package
+reject 'stale backport inside the archive'
+cp "$sdk/chromium-patches.txt" .
+package
+reject 'self-consistent but different backport set'

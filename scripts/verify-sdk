@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Validate the local cache or an unpacked release directory before FFOS adoption.
+set -euo pipefail
+entry=$(cd "${1:?usage: scripts/verify-sdk DIRECTORY}" && pwd -P)
+cd "$(dirname "$0")/.."
+# shellcheck source=config/cef.env
+source config/cef.env
+shopt -s nullglob
+patches=(patches/chromium/*.patch)
+manifest() {
+  if (( ${#patches[@]} )); then
+    shasum -a 256 "${patches[@]}"
+  fi
+}
+manifest | diff -u "$entry/chromium-patches.txt" -
+cd "$entry"
+archives=(cef_binary_*_linux64_minimal.tar.xz)
+if (( ${#archives[@]} != 1 )) || [[ ${archives[0]} != cef_binary_*+g"${CEF_COMMIT:0:7}"+chromium-"${CHROMIUM_VERSION}"_linux64_minimal.tar.xz ]]; then
+  echo 'Expected exactly one SDK for the pinned CEF and Chromium revisions' >&2
+  exit 1
+fi
+archive=${archives[0]}
+# Recompute the complete list. Checking the supplied entries alone can
+# succeed even when the archive itself was omitted from SHA256SUMS.
+shasum -a 256 "$archive" args.gn chromium-patches.txt | diff -u SHA256SUMS -
+tar -xOf "$archive" "${archive%.tar.xz}/chromium-patches.txt" | diff -u chromium-patches.txt -
